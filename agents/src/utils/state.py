@@ -1,8 +1,15 @@
-from typing_extensions import TypedDict
-from typing import Optional,Dict,Any
+from typing_extensions import TypedDict, NotRequired
+from typing import Optional, Dict, Any
 
 
 class InvestigationState(TypedDict):
     investigation_id: str
     target_tx_id: int
     gnn_result: Optional[Dict[str, Any]]
+
+    # Supervisor
+    target_account_id: NotRequired[str]
+    selected_agents: NotRequired[list[str]]
+    cycle_count: NotRequired[int]
+    priority: NotRequired[str]
+    reason: NotRequired[str]
