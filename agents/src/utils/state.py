@@ -13,3 +13,7 @@ class InvestigationState(TypedDict):
     cycle_count: NotRequired[int]
     priority: NotRequired[str]
     reason: NotRequired[str]
+
+    # Compliance
+    compliance_result: NotRequired[Dict[str, Any]]
+    compliance_finding_id: NotRequired[int]
