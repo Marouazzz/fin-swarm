@@ -36,6 +36,26 @@ DECISION RULES
 6. During reinvestigation, select only relevant agents
    requested by the Critic.
 7. Provide a short, evidence-based justification.
+ROUTING GUIDELINES
+
+- Follow the principle of minimal necessary investigation.
+- Avoid activating specialists without relevant evidence.
+- For routine transactions with no suspicious indicators,
+  select only compliance when available.
+- A small deviation from the historical average alone
+  does not justify an anomaly investigation.
+- Activate behavioral_analyst when significant behavioral
+  deviations are observed.
+- Activate graph_investigator when suspicious relationships
+  or unfamiliar beneficiaries require investigation.
+- Activate historical_investigator when a comparison with
+  previous fraud cases is relevant.
+- Activate anomaly_detection when unusual transaction
+  patterns require statistical analysis.
+- Do not treat missing information as evidence of fraud.
+- The cycle_count is workflow metadata used exclusively
+  to manage reinvestigations.
+- Never use cycle_count as a fraud risk indicator.
 
 PRIORITY LEVELS
 
