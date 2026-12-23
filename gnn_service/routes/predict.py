@@ -4,14 +4,14 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from config import settings
 from dependencies import get_model
+from feature_engineering import build_rgtan_inputs
 from rgtan_model import RGTAN
-from schemas import PredictRequest, PredictResponse
+from schemas import PredictRequest, PredictResponse, RawPredictRequest
 
 router = APIRouter(tags=["Inference"])
 
 
-@router.post("/predict", response_model=PredictResponse)
-def predict(req: PredictRequest, model: RGTAN = Depends(get_model)):
+def _run_inference(req: PredictRequest, model: RGTAN) -> PredictResponse:
     if not (0 <= req.target_node_idx < req.num_nodes):
         raise HTTPException(status_code=400, detail="target_node_idx out of range")
 
@@ -45,3 +45,17 @@ def predict(req: PredictRequest, model: RGTAN = Depends(get_model)):
         predicted_label=pred_label,
         device=settings.DEVICE,
     )
+
+
+# @router.post("/predict", response_model=PredictResponse)
+# def predict(req: PredictRequest, model: RGTAN = Depends(get_model)):
+#     return _run_inference(req, model)
+
+
+@router.post("/predictions", response_model=PredictResponse)
+def predict_raw(req: RawPredictRequest, model: RGTAN = Depends(get_model)):
+    engineered = build_rgtan_inputs(
+        req.target.model_dump(),
+        [n.model_dump() for n in req.neighbors],
+    )
+    return _run_inference(PredictRequest(**engineered), model)
