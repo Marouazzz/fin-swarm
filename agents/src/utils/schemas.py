@@ -37,3 +37,27 @@ class SupervisorDecision(BaseModel):
     reason: str = Field(
         description="Justification for the agent selection."
     )
+
+# Validate the structured assessment returned by the Critic LLM.
+class CriticDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["validated", "reinvestigate"] = Field(
+        description="Whether the investigation evidence is sufficient."
+    )
+
+    agents_to_retry: list[AgentName] = Field(
+        description="Specialists requiring additional investigation."
+    )
+
+    missing_evidence: list[str] = Field(
+        description="Evidence missing from the investigation."
+    )
+
+    contradictions: list[str] = Field(
+        description="Detected inconsistencies between findings."
+    )
+
+    feedback: str = Field(
+        description="Concise justification and feedback for the Supervisor."
+    )

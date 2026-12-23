@@ -17,3 +17,12 @@ class InvestigationState(TypedDict):
     # Compliance
     compliance_result: NotRequired[Dict[str, Any]]
     compliance_finding_id: NotRequired[int]
+        # Critic
+    critic_decision: NotRequired[str]
+    critic_feedback: NotRequired[str]
+    agents_to_retry: NotRequired[list[str]]
+    missing_evidence: NotRequired[list[str]]
+    contradictions: NotRequired[list[str]]
+
+    # Available specialists
+    available_agents: NotRequired[list[str]]

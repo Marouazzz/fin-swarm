@@ -108,6 +108,7 @@ def supervisor(state: InvestigationState) -> dict:
     return {
         "target_account_id": transaction["source_id"],
         "selected_agents": validated_decision.selected_agents,
+        "available_agents": available_agents,
         "priority": validated_decision.priority,
         "reason": validated_decision.reason,
         "cycle_count": context["cycle_count"],
