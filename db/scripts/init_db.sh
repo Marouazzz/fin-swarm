@@ -48,8 +48,7 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-E
     'S-FFSD ' || tx_type || ' of ' || amount || ' at ' || location,
     CASE WHEN label = 1 THEN 'confirmed_fraud' ELSE 'legitimate' END
   FROM transactions
-  WHERE label IN (0, 1)
-  LIMIT 1000;
+  WHERE label IN (0, 1);
 EOSQL
 
 echo "S-FFSD seed complete!"

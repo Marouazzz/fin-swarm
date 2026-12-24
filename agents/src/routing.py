@@ -4,6 +4,8 @@ from utils.state import InvestigationState
 # Specialist nodes supported by the current workflow.
 SUPPORTED_AGENTS = {
     "graph_investigator",
+    "behavioral_analyst",
+    "historical_investigator",
     "compliance",
 }
 

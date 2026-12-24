@@ -1,57 +1,66 @@
-# FinSwarm — Supervisor, Compliance et Critic
+# FinSwarm — Multi-Agent Fraud Investigation System (`agents/`)
 
-Depuis la racine du dépôt, exécuter la suite isolée avec Docker Compose.
+LangGraph-based multi-agent orchestration for financial fraud investigation on the **S-FFSD** dataset, backed by PostgreSQL and the isolated `gnn_service` Docker container (`RGTAN`).
 
-```sh
-docker compose -f agents/compose.test.yml up --build --exit-code-from tests
-docker compose -f agents/compose.test.yml down
+---
+
+## 1. Current Architecture & Implemented Agents
+
+```text
+START -> initialize -> supervisor -> [ Parallel Specialists ] -> critic -> finalize / unresolved -> END
+                                          ▲                         │
+                                          └──── bounded retry ──────┘ (max MAX_CYCLES)
 ```
 
-PostgreSQL 16 utilise le schéma du dépôt et des données fictives en mémoire.
-Les décisions Groq et les réponses HTTP du GNN sont simulées. Aucune clé requise.
-Les tests couvrent les quatre règles simulées, les branches parallèles, les
-relances ciblées, les statuts persistés, les références de preuve et une panne.
+### Implemented & Wired Nodes (`agents/src/nodes/`)
+* **Group A — Investigation Management:**
+  * `initialize_investigation` (`nodes/initialize.py`) — Creates the `investigations` row and logs `investigation_created` in `audit_events`.
+  * `supervisor` (`nodes/supervisor.py`) — Plans which specialists to run, enforces `compliance`, checks `gnn_service` health, and manages the bounded retry loop.
+* **Group B — Financial Intelligence (wired in parallel):**
+  * `graph_investigator` (`nodes/graph_investigator.py`) — Fetches 1-hop neighbor transactions from PostgreSQL, calls `gnn_service` (`POST /predictions` with server-side feature engineering), updates `investigations.gnn_score`, and writes to `agent_findings`.
+  * `behavioral_analyst` (`nodes/behavioral_analyst.py`) — Computes sender baseline stats (`AVG`, `STDDEV`, `MAX`, `z_score`, recent velocity, novelty flags) via PostgreSQL and writes to `agent_findings`.
+  * `historical_investigator` (`nodes/historical_investigator.py`) — Searches `historical_cases` joined with `transactions` for similar past cases (`confirmed_fraud`, `legitimate`, `false_positive`) and writes to `agent_findings`.
+* **Group C — Verification & Policy:**
+  * `compliance` (`nodes/compliance.py`) — Deterministic banking rules (`R001`–`R004`) writing to `agent_findings`.
+  * `critic` (`nodes/critic.py`) — Verifies all specialist findings in PostgreSQL, checks for missing evidence or contradictions, and decides `validated` vs. `reinvestigate`.
+* **Group E — Finalization & Audit:**
+  * `finalize` / `unresolved` (`nodes/finalize.py`) & `tools/audit.py` — Updates `investigations.status` (`completed` / `pending` / `failed`) and logs every event chronologically in `audit_events`.
 
-Le Critic relit la transaction et l’activité du compte dans PostgreSQL.
-Il compare les preuves R001 à R004 aux valeurs et seuils attendus, même si
-le modèle les valide. Il utilise la même requête d’activité que Compliance.
-Une preuve incohérente entraîne une relance ciblée dans la limite prévue.
-Le journal conserve la proposition du modèle et la décision après contrôle.
+### Provider-Agnostic LLM (`agents/src/utils/llm.py`)
+Uses LangChain's `init_chat_model(model=..., model_provider=...)` so every teammate can use their preferred provider via `agents/.env`:
+* **Ollama (local GPU):** `LLM_PROVIDER=ollama`, `LLM_MODEL=granite4.2:3b` (or `qwen3:latest`)
+* **Groq (cloud):** `LLM_PROVIDER=groq`, `LLM_MODEL=openai/gpt-oss-20b`, `LLM_API_KEY=...` *(legacy `GROQ_API_KEY` + `GROQ_MODEL` still work as fallback)*
 
-## Intégration
+---
 
-Configurer agents/.env à partir de agents/.env.example. Pour une enquête réelle,
-renseigner les paramètres PostgreSQL et Groq et une URL GNN accessible depuis
-le conteneur. Remplacer 123 par une transaction existante. Cette commande écrit
-dans la base configurée et peut transmettre les éléments du dossier à Groq.
+## 2. Quick Start
 
-```sh
-docker compose run --build --rm agents python agents/src/agent.py 123
-```
+1. Copy `agents/.env.example` to `agents/.env` and configure `DATABASE_URL`, `GNN_SERVICE_URL`, `LLM_PROVIDER`, and `LLM_MODEL`.
+2. Ensure PostgreSQL (`docker compose up -d db`) and `gnn_service` (`docker run -d --name gnn_service -p 8000:8000 gnn_service`) are running.
+3. Run an investigation:
+   ```bash
+   python agents/src/agent.py 110
+   ```
+4. Isolated test suite:
+   ```bash
+   docker compose -f agents/compose.test.yml up --build --exit-code-from tests
+   docker compose -f agents/compose.test.yml down
+   ```
 
-Avec agents/src dans PYTHONPATH, le backend peut appeler
-`from agent import graph` puis `graph.invoke({"target_tx_id": 123})`.
-Le résultat contient notamment investigation_id, selected_agents, cycle_count,
-critic_feedback et status. Le compteur exclut le premier passage.
+---
 
-Compliance est obligatoire. Le Supervisor peut aussi choisir graph_investigator.
-Le Critic relit la dernière preuve de chaque spécialiste. Après deux relances
-ou sans cible valide pour une relance vide, le dossier reste pending.
-Une exception technique est propagée et le workflow tente de marquer le dossier
-failed. Le statut completed indique une vérification terminée, sans préjuger
-de la fraude. La génération du rapport final reste à connecter par l’équipe.
+## 3. Handoff — What Is Remaining for Marouua
 
-## Disponibilité et relances
-
-Seul target_tx_id entre dans une nouvelle enquête. Les anciens résultats
-et les demandes de relance ne peuvent pas initialiser le graphe.
-Le Supervisor propose le Graph Investigator si GNN_SERVICE_URL est configurée
-et si GET /health renvoie status="ok" et model_loaded=true. Le journal
-agents_selected indique les spécialistes disponibles et indisponibles.
-Une enquête peut donc se terminer avec Compliance seule.
-
-Le Critic revérifie la disponibilité du GNN avant une relance ciblée.
-Le journal distingue proposed_retries, rejected_retries et agents_to_retry.
-Une demande mixte conserve les cibles valides. Si toutes les cibles sont
-refusées, le dossier reste pending sans consommer de cycle supplémentaire.
-Une erreur technique pendant une prédiction reste un échec de service.
+1. **Anomaly Detection Agent (Group B — Assigned to Amine):**
+   * Amine is handling `anomaly_detection` (`scikit-learn` `IsolationForest`, saving findings via `tools/findings.py`, and wiring into `routing.py`, `workflow.py`, and `agent.py`).
+2. **Financial Impact Agent (Group E — Deterministic):**
+   * Implement deterministic SQL/Python exposure calculation (total exposed amount, affected accounts, related flows — no LLM estimates).
+3. **Report Agent (Group D):**
+   * Synthesize all verified `agent_findings`, `contradictions`, and `financial_impact` into a structured row in PostgreSQL `final_reports`, and update `investigations.risk_level` + `completed_at`.
+4. **Critic Checks for New Specialists (Optional Enhancement):**
+   * Extend `tools/critic.py` if you want deterministic cross-checks for `behavioral_analyst` and `historical_investigator` (similar to `compliance_issues`).
+5. **Backend & Frontend Integration:**
+   * Connect `backend/` FastAPI endpoints (`POST /investigate`, `GET /investigations/{id}`, `GET /investigations/{id}/report`, `GET /investigations/{id}/audit`) to `from agent import graph` and wire them to the `frontend/` Command Center.
+   * Add `gnn_service` to root `docker-compose.yml` (on a non-conflicting port, e.g. `8001:8000`, since `backend` uses `8000:8000`).
+6. **Update Unit Tests:**
+   * Update `agents/compose.test.yml` / test suite to include `behavioral_analyst` and `historical_investigator` in `build_graph(...)`.

@@ -5,11 +5,14 @@ from utils.state import InvestigationInput, InvestigationState
 
 
 def build_graph(*, initialize_investigation, supervisor, graph_investigator,
+                behavioral_analyst, historical_investigator,
                 compliance, critic, finalize, unresolved):
     builder = StateGraph(InvestigationState, input_schema=InvestigationInput)
     builder.add_node("initialize", initialize_investigation)
     builder.add_node("supervisor", supervisor)
     builder.add_node("graph_investigator", graph_investigator)
+    builder.add_node("behavioral_analyst", behavioral_analyst)
+    builder.add_node("historical_investigator", historical_investigator)
     builder.add_node("compliance", compliance)
     builder.add_node("critic", critic)
     builder.add_node("finalize", finalize)
