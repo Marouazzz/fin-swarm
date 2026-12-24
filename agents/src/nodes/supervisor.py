@@ -1,4 +1,5 @@
 import json
+import os
 
 from utils.llm import get_llm
 from utils.schemas import SupervisorDecision
@@ -117,6 +118,10 @@ def supervisor(state: InvestigationState) -> dict:
         decision=decision,
         available_agents=available_agents,
     )
+
+    # Optional setting in agents/.env: run every available specialist.
+    if os.getenv("RUN_ALL_AGENTS", "").strip().lower() == "true":
+        validated_decision.selected_agents = list(available_agents)
 
     # Preserve the model's original explanation separately for review.
     if amount_check["exceeded"]:

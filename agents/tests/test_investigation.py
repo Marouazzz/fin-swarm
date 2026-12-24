@@ -39,6 +39,7 @@ class InvestigationTests(unittest.TestCase):
              patch("nodes.supervisor.get_supervisor_decision", return_value=selection) as planner,
              patch("nodes.critic.get_critic_decision", return_value=review, side_effect=reviews),
              patch("nodes.graph_investigator.call_gnn_service", side_effect=predictions or []) as gnn,
+             patch("nodes.report.get_report_narrative", side_effect=RuntimeError("no LLM in tests")),
         ):
             result = graph.invoke({**(initial or {}), "target_tx_id": self.high if predictions else self.tx})
             planner.assert_called_once()
@@ -51,7 +52,8 @@ class InvestigationTests(unittest.TestCase):
             self.assertEqual((status, cycles, closed),
                              (result["status"], result["cycle_count"], result["status"] == "completed"))
             events = db.execute("""SELECT action, details FROM audit_events
-                WHERE investigation_id=%s ORDER BY event_id""", key).fetchall()
+                WHERE investigation_id=%s AND actor NOT IN ('financial_impact', 'report')
+                ORDER BY event_id""", key).fetchall()
             self.assertEqual(events[0][0], "investigation_created")
             self.assertEqual(events[-2][1]["finding_ids"], [result["compliance_finding_id"]])
             self.assertEqual(events[-2][1]["feedback"], result["critic_feedback"])

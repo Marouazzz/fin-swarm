@@ -42,6 +42,27 @@ class SupervisorTests(unittest.TestCase):
     def test_small_amount(self):
         self.check_amount(13.74, False)
 
+    def test_run_all_agents_setting(self):
+        from nodes.supervisor import supervisor
+        from utils.schemas import SupervisorDecision
+        proposal = SupervisorDecision(selected_agents=[], priority="low", reason="Routine")
+        tx = dict(source_id="qa", amount=98, location="L", tx_type="TP")
+        everyone = ["behavioral_analyst", "compliance", "graph_investigator", "historical_investigator"]
+        for value, healthy, expected in (
+            ("true", True, everyone),
+            ("true", False, [a for a in everyone if a != "graph_investigator"]),
+            ("false", True, ["compliance"]),
+            ("", True, ["compliance"]),
+        ):
+            with self.subTest(value=value, healthy=healthy), \
+                 patch.dict("os.environ", {"RUN_ALL_AGENTS": value}), \
+                 patch("nodes.supervisor.check_gnn_health", return_value=healthy), \
+                 patch("nodes.supervisor.get_transaction", return_value=tx), \
+                 patch("nodes.supervisor.get_supervisor_decision", return_value=proposal), \
+                 patch("nodes.supervisor.log_audit_event"):
+                result = supervisor({"target_tx_id": 1, "investigation_id": "qa"})
+                self.assertEqual(result["agents_to_run"], expected)
+
     def test_exact_limit(self):
         self.check_amount(1900, False)
 

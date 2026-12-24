@@ -4,11 +4,14 @@ from nodes.behavioral_analyst import behavioral_analyst
 from nodes.compliance import compliance
 from nodes.critic import critic
 from nodes.finalize import finalize, unresolved
+from nodes.financial_impact import financial_impact
 from nodes.graph_investigator import graph_investigator
 from nodes.historical_investigator import historical_investigator
 from nodes.initialize import initialize_investigation
+from nodes.report import report
 from nodes.supervisor import supervisor
 from tools.audit import record_failure
+from tools.report import LEVEL_NAMES
 from workflow import build_graph
 
 
@@ -35,6 +38,8 @@ graph = build_graph(
     historical_investigator=tracked(historical_investigator),
     compliance=tracked(compliance),
     critic=tracked(critic),
+    financial_impact=tracked(financial_impact),
+    report=tracked(report),
     finalize=tracked(finalize),
     unresolved=tracked(unresolved),
 )
@@ -51,3 +56,12 @@ if __name__ == "__main__":
         raise SystemExit(0)
     result = graph.invoke({"target_tx_id": args.tx_id})
     print(result["investigation_id"], result["status"])
+    print("Niveau de risque :", LEVEL_NAMES[result["risk_level"]])
+    print("Montant total exposé :", result["financial_impact_result"]["total_exposed_amount"])
+    print("\nRésumé :\n" + result["report_summary"])
+    for title, items in (("Actions conseillées", result["next_steps"]),
+                         ("Points non vérifiés", result["open_questions"])):
+        if items:
+            print(f"\n{title} :")
+            for item in items:
+                print("-", item)

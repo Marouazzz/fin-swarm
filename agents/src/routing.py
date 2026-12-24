@@ -53,3 +53,10 @@ def route_after_critic(state: InvestigationState) -> str:
 
     # Reject unexpected Critic decisions.
     raise ValueError("Invalid Critic decision")
+
+
+# Close the investigation once its report is saved.
+# Only a validated investigation can be marked as completed.
+def route_after_report(state: InvestigationState) -> str:
+    """Choose the final status step from the Critic decision."""
+    return "finalize" if state.get("critic_decision") == "validated" else "unresolved"

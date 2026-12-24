@@ -11,6 +11,8 @@ class WorkflowTests(unittest.TestCase):
         gnn = Mock(return_value={"gnn_result": {"score": 0.4}})
         compliance = Mock(return_value={"compliance_finding_id": 7})
         critic = Mock(side_effect=decisions)
+        financial_impact = Mock(return_value={"financial_impact_result": {"total_exposed_amount": 5}})
+        report = Mock(return_value={"report_id": 1, "risk_level": "low"})
 
         def supervisor(state):
             retry = state.get("agents_to_retry")
@@ -19,13 +21,19 @@ class WorkflowTests(unittest.TestCase):
 
         graph = build_graph(
             initialize_investigation=initialize, supervisor=supervisor,
-            graph_investigator=gnn, compliance=compliance, critic=critic,
+            graph_investigator=gnn, behavioral_analyst=Mock(return_value={}),
+            historical_investigator=Mock(return_value={}), compliance=compliance, critic=critic,
+            financial_impact=financial_impact, report=report,
             finalize=lambda state: {"status": "completed"},
             unresolved=lambda state: {"status": "pending"},
         )
         result = graph.invoke({"target_tx_id": 1})
         initialize.assert_called_once()
         self.assertEqual(critic.call_count, len(decisions))
+        # Both agents run exactly once, whatever the outcome and number of retries.
+        financial_impact.assert_called_once()
+        report.assert_called_once()
+        self.assertEqual(report.call_args.args[0]["financial_impact_result"], {"total_exposed_amount": 5})
         return result, gnn, compliance, critic
 
     def test_parallel_then_targeted_retry(self):

@@ -39,5 +39,13 @@ class InvestigationState(InvestigationInput):
     # Available specialists
     available_agents: NotRequired[list[str]]
 
+    # Financial impact and final report
+    financial_impact_result: NotRequired[Dict[str, Any]]
+    report_id: NotRequired[int]
+    risk_level: NotRequired[str]
+    report_summary: NotRequired[str]
+    next_steps: NotRequired[list[str]]
+    open_questions: NotRequired[list[str]]
+
     # Workflow finalization
     status: NotRequired[str]

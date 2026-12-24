@@ -61,3 +61,12 @@ class CriticDecision(BaseModel):
     feedback: str = Field(
         description="Concise justification and feedback for the Supervisor."
     )
+
+
+# Validate the summary written by the Report LLM.
+class ReportNarrative(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    executive_summary: str = Field(
+        description="Summary of the investigation in 3 to 5 sentences."
+    )
