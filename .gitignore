@@ -11,3 +11,7 @@ ml_lab
 
 gnn_service/models/stan_S-FFSD.pth
 future_snippet.py
+
+# Local handoff patches
+/FinSwarm-agents-2eaccfa.patch
+/FinSwarm-agents-fc18f2a.patch

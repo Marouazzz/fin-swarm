@@ -1,10 +1,43 @@
-from typing_extensions import TypedDict
-from typing import Optional,Dict,Any
+import operator
+from typing import Annotated, Any, Dict, List, Optional
+from typing_extensions import NotRequired, TypedDict
 
 
-class InvestigationState(TypedDict):
-    investigation_id: str
+class InvestigationInput(TypedDict):
     target_tx_id: int
-    gnn_result: Optional[Dict[str, Any]]
-    behavioral_result : Optional[Dict[str,Any]]
-    historical_result : Optional[Dict[str,Any]]
+
+
+class InvestigationState(InvestigationInput):
+    investigation_id: NotRequired[str]
+    gnn_result: NotRequired[Optional[Dict[str, Any]]]
+    behavioral_result: NotRequired[Optional[Dict[str, Any]]]
+    historical_result: NotRequired[Optional[Dict[str, Any]]]
+
+    # Shared Blackboard findings & evidence
+    findings: NotRequired[Annotated[List[Dict[str, Any]], operator.add]]
+    evidence_refs: NotRequired[Annotated[List[int], operator.add]]
+
+    # Supervisor
+    target_account_id: NotRequired[str]
+    selected_agents: NotRequired[list[str]]
+    agents_to_run: NotRequired[list[str]]
+    cycle_count: NotRequired[int]
+    priority: NotRequired[str]
+    reason: NotRequired[str]
+
+    # Compliance
+    compliance_result: NotRequired[Dict[str, Any]]
+    compliance_finding_id: NotRequired[int]
+
+    # Critic
+    critic_decision: NotRequired[str]
+    critic_feedback: NotRequired[str]
+    agents_to_retry: NotRequired[list[str]]
+    missing_evidence: NotRequired[list[str]]
+    contradictions: NotRequired[list[str]]
+
+    # Available specialists
+    available_agents: NotRequired[list[str]]
+
+    # Workflow finalization
+    status: NotRequired[str]

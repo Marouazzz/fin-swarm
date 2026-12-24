@@ -32,5 +32,15 @@ services:
       db:
         condition: service_healthy
 
+  agents:
+    build: ./agents
+    env_file:
+      - ./agents/.env
+    volumes:
+      - ./agents/src:/app/agents/src
+    depends_on:
+      db:
+        condition: service_healthy      
+
 volumes:
   pgdata:
