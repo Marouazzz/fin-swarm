@@ -10,3 +10,4 @@ venv/
 ml_lab
 
 gnn_service/models/stan_S-FFSD.pth
+future_snippet.py
