@@ -38,11 +38,21 @@ class TransactionNotFound(Exception):
 # ---------------------------------------------------------------- lancer une enquête
 
 
-def _load_graph():
-    """Importe le graphe des agents : from agent import graph (voir agents/README.md)."""
+def add_agents_to_path() -> None:
+    """Permet d'importer les modules de agents/src."""
     source = str(AGENTS_DIR / "src")
     if source not in sys.path:
         sys.path.insert(0, source)
+
+
+def is_busy() -> bool:
+    """Une enquête lancée par ce backend est en cours."""
+    return bool(_active)
+
+
+def _load_graph():
+    """Importe le graphe des agents : from agent import graph (voir agents/README.md)."""
+    add_agents_to_path()
     try:
         from agent import graph
     except ImportError as exc:

@@ -1,22 +1,16 @@
 import type { ReactNode } from "react";
-import type { TransactionStatus } from "../api/types";
-import { riskLevel, score as fmtScore, statusLabel } from "../format";
+import type { RiskLevel } from "../api/investigations";
+import type { PaymentStatus } from "../api/platform";
+import { RISK_NAMES, STATUS_NAMES } from "../format";
 
-export function StatusBadge({ status }: { status: TransactionStatus }) {
-  return <span className={`status status--${status}`}>● {statusLabel[status]}</span>;
+export function StatusBadge({ status }: { status: PaymentStatus | null }) {
+  if (status === null) return <span className="status muted">Ancienne donnée</span>;
+  return <span className={`status status--${status}`}>● {STATUS_NAMES[status]}</span>;
 }
 
-export function ScoreBar({ value }: { value: number | null }) {
-  if (value === null) return <span className="muted">—</span>;
-  const level = riskLevel(value);
-  return (
-    <span className="scorebar">
-      <span className="scorebar__track" aria-hidden="true">
-        <span className={`scorebar__fill scorebar__fill--${level}`} style={{ width: `${Math.round(value * 100)}%` }} />
-      </span>
-      <b className={`risk--${level}`}>{fmtScore(value)}</b>
-    </span>
-  );
+export function RiskBadge({ level }: { level: RiskLevel | null }) {
+  if (level === null) return <span className="muted">—</span>;
+  return <b className={`risk--${level}`}>{RISK_NAMES[level]}</b>;
 }
 
 export function Card({ title, aside, children, className = "" }: { title?: ReactNode; aside?: ReactNode; children: ReactNode; className?: string }) {

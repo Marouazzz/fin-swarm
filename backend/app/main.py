@@ -1,30 +1,31 @@
 """Point d'entrée du backend FinSwarm.
 
-Lancer :  uvicorn app.main:app --reload --port 8000   (depuis le dossier backend/)
+Lancer, depuis le dossier fin-swarm :
+    python -m uvicorn app.main:app --app-dir backend --port 8000
 Doc interactive de l'API : http://localhost:8000/docs
 """
-import asyncio
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+import psycopg
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from . import payments
 from .api.investigations import router as investigations_router
 from .api.routes import router
 from .config import CORS_ORIGINS
-from .realtime import listen_new_transactions, manager
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    # Écoute des notifications PostgreSQL en tâche de fond (à implémenter dans realtime.py)
-    task = asyncio.create_task(listen_new_transactions())
+    # Prépare la base, puis lance une enquête sur chaque nouvelle alerte.
+    stop = payments.start_worker()
     yield
-    task.cancel()
+    stop.set()
 
 
-app = FastAPI(title="FinSwarm API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="FinSwarm API", version="0.2.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -34,22 +35,12 @@ app.add_middleware(
 )
 
 
-@app.exception_handler(NotImplementedError)
-async def not_implemented(_: Request, exc: NotImplementedError) -> JSONResponse:
-    """Tant qu'une route n'est pas codée, le frontend reçoit un message clair."""
-    return JSONResponse(status_code=501, content={"detail": f"Pas encore implémenté côté backend : {exc}"})
+@app.exception_handler(psycopg.OperationalError)
+def database_down(_: Request, __: psycopg.OperationalError) -> JSONResponse:
+    return JSONResponse(
+        status_code=503, content={"detail": "La base PostgreSQL ne répond pas. Vérifiez qu'elle est démarrée."}
+    )
 
 
 app.include_router(router)
 app.include_router(investigations_router)
-
-
-@app.websocket("/ws/events")
-async def events(ws: WebSocket) -> None:
-    """Le frontend s'y connecte pour recevoir les événements en direct."""
-    await manager.connect(ws)
-    try:
-        while True:
-            await ws.receive_text()  # on ignore ce que le client envoie
-    except WebSocketDisconnect:
-        manager.disconnect(ws)

@@ -1,5 +1,4 @@
 // Enquêtes menées par les agents LangGraph (dossier agents/).
-// Ces appels vont toujours vers le vrai backend, même en mode démo (VITE_USE_MOCK=true).
 // Les formes correspondent à backend/app/schemas.py.
 import { request } from "./client";
 

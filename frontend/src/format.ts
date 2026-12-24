@@ -1,36 +1,33 @@
-import type { Decision, TransactionStatus } from "./api/types";
+import type { Decision, PaymentStatus } from "./api/platform";
+import type { InvestigationStatus, RiskLevel } from "./api/investigations";
 
-export const mad = (n: number) =>
-  `${n.toLocaleString("fr-FR", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} MAD`;
-
-export const score = (n: number | null) => (n === null ? "—" : n.toFixed(2).replace(".", ","));
+/** Les données S-FFSD ne précisent aucune devise : on affiche seulement le nombre. */
+export const formatAmount = (n: number) => n.toLocaleString("fr-FR", { maximumFractionDigits: 2 });
 
 export const time = (iso: string) =>
   new Date(iso).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
-export const shortTime = (iso: string) =>
-  new Date(iso).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-
 export const dateTime = (iso: string) =>
   new Date(iso).toLocaleString("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 
-export const statusLabel: Record<TransactionStatus, string> = {
-  received: "Reçue",
-  approved: "Validée",
-  pending_review: "En attente",
-  blocked: "Bloquée",
+export const STATUS_NAMES: Record<PaymentStatus, string> = {
+  approved: "Validé",
+  to_review: "À traiter",
+  waiting_client: "Attente client",
+  blocked: "Bloqué",
 };
 
-export const decisionLabel: Record<Decision, string> = {
-  approve: "Validée",
-  block: "Bloquée",
-  request_verification: "Vérification demandée",
+export const DECISION_NAMES: Record<Decision, string> = {
+  approve: "Paiement validé",
+  block: "Paiement bloqué",
+  request_verification: "Vérification demandée au client",
 };
 
-export const riskLevel = (s: number) => (s >= 0.8 ? "high" : s >= 0.5 ? "medium" : "low");
+export const RISK_NAMES: Record<RiskLevel, string> = { low: "Faible", medium: "Moyen", high: "Élevé", critical: "Critique" };
 
-export const actionLabel: Record<Decision, string> = {
-  approve: "Valider",
-  block: "Bloquer",
-  request_verification: "Demander une vérification",
+export const INVESTIGATION_NAMES: Record<InvestigationStatus, string> = {
+  running: "En cours",
+  completed: "Terminée",
+  pending: "Terminée, preuves à vérifier",
+  failed: "Échec",
 };

@@ -1,71 +1,77 @@
 import { Link } from "react-router-dom";
-import { api } from "../api";
-import { ErrorBox, Loading, ScoreBar } from "../components/ui";
+import { api } from "../api/platform";
+import { ErrorBox, Loading, RiskBadge } from "../components/ui";
+import { dateTime, formatAmount, STATUS_NAMES } from "../format";
 import { useAsync } from "../hooks/useAsync";
-import { useLiveEvents } from "../hooks/useLive";
-import { dateTime, decisionLabel, mad } from "../format";
 
-/** Cas déjà traités par un admin : la mémoire des décisions passées. */
+/** Alertes traitées. Les agents s'en servent comme cas connus pour les prochaines enquêtes. */
 export default function History() {
-  const alerts = useAsync(() => api.listAlerts("closed"));
-  useLiveEvents((e) => {
-    if (e.type === "alert.updated") void alerts.reload();
-  });
-
-  const rows = [...(alerts.data ?? [])].sort((a, b) => (b.decidedAt ?? "").localeCompare(a.decidedAt ?? ""));
+  const alerts = useAsync(() => api.alerts("closed"));
+  const stats = useAsync(() => api.stats());
+  const s = stats.data;
 
   return (
     <>
       <div className="pagehead">
         <div>
-          <h1>Historique des cas</h1>
-          <p className="muted">Alertes traitées, avec la décision prise.</p>
+          <h1>Historique</h1>
+          <p className="muted">Alertes traitées. Les agents réutilisent ces décisions dans leurs prochaines enquêtes.</p>
         </div>
+        <dl className="kpis">
+          <div>
+            <dt>Fraudes bloquées</dt>
+            <dd>{s ? s.confirmedFrauds : "—"}</dd>
+          </div>
+          <div>
+            <dt>Argent bloqué</dt>
+            <dd>{s ? formatAmount(s.blockedAmount) : "—"}</dd>
+          </div>
+          <div>
+            <dt>Fausses alertes</dt>
+            <dd>{s ? s.falseAlerts : "—"}</dd>
+          </div>
+        </dl>
       </div>
       <section className="card card--flush">
-        {alerts.loading && !alerts.data ? (
-          <div className="pad">
-            <Loading />
-          </div>
-        ) : alerts.error ? (
+        {alerts.error ? (
           <div className="pad">
             <ErrorBox message={alerts.error} onRetry={alerts.reload} />
           </div>
-        ) : rows.length === 0 ? (
-          <p className="empty">Aucun cas traité pour le moment.</p>
+        ) : !alerts.data ? (
+          <div className="pad">
+            <Loading />
+          </div>
+        ) : alerts.data.length === 0 ? (
+          <p className="empty">Aucune alerte traitée pour le moment.</p>
         ) : (
           <div className="tablewrap">
             <table className="table">
               <thead>
                 <tr>
                   <th scope="col">Décidé le</th>
-                  <th scope="col">Transaction</th>
-                  <th scope="col">Client → Bénéficiaire</th>
+                  <th scope="col">N°</th>
+                  <th scope="col">Client → Destinataire</th>
                   <th scope="col" className="num">Montant</th>
-                  <th scope="col">Score</th>
-                  <th scope="col">Raison</th>
+                  <th scope="col">Risque</th>
                   <th scope="col">Décision</th>
-                  <th scope="col" className="num">Détail</th>
+                  <th scope="col" className="num">Dossier</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((a) => (
-                  <tr key={a.id}>
-                    <td>{a.decidedAt ? dateTime(a.decidedAt) : "—"}</td>
-                    <th scope="row">{a.transactionId}</th>
+                {alerts.data.map((a) => (
+                  <tr key={a.txId}>
+                    <td>{a.decidedAt && dateTime(a.decidedAt)}</td>
+                    <th scope="row">{a.txId}</th>
                     <td>
-                      {a.senderName} → {a.receiverName}
+                      {a.sourceId} → {a.targetId}
                     </td>
-                    <td className="num strong">{mad(a.amount)}</td>
+                    <td className="num strong">{formatAmount(a.amount)}</td>
                     <td>
-                      <ScoreBar value={a.fraudScore} />
+                      <RiskBadge level={a.riskLevel} />
                     </td>
-                    <td className="wrap">{a.mainReason}</td>
-                    <td>
-                      <span className={`decision-tag decision-tag--${a.decision}`}>{a.decision ? decisionLabel[a.decision] : "—"}</span>
-                    </td>
+                    <td>{a.status && <span className={`decision-tag decision-tag--${a.status}`}>{STATUS_NAMES[a.status]}</span>}</td>
                     <td className="num">
-                      <Link to={`/alerts/${a.id}`}>Voir</Link>
+                      <Link to={`/alerts/${a.txId}`}>Voir</Link>
                     </td>
                   </tr>
                 ))}

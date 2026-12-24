@@ -1,9 +1,8 @@
 """
 Contrat d'API entre le backend et le frontend.
 
-Ces modèles correspondent EXACTEMENT à frontend/src/api/types.ts.
-Les champs sont en snake_case côté Python et sont envoyés en camelCase (alias automatiques),
-ce que le frontend attend. Si vous modifiez un modèle ici, modifiez aussi types.ts.
+Les champs sont en snake_case côté Python et sont envoyés en camelCase (alias automatiques).
+Si vous modifiez un modèle ici, modifiez aussi frontend/src/api/.
 """
 from datetime import datetime
 from typing import Any, Literal, Optional
@@ -11,135 +10,102 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
-TransactionStatus = Literal["received", "approved", "pending_review", "blocked"]
-AlertStatus = Literal["open", "closed"]
+RiskLevel = Literal["low", "medium", "high", "critical"]
+# to_review = suspect, en attente d'un analyste ; waiting_client = vérification demandée au client.
+PaymentStatus = Literal["approved", "to_review", "waiting_client", "blocked"]
 Decision = Literal["approve", "block", "request_verification"]
-AgentName = Literal["fraud_detection", "behavioral", "reporter"]
-Severity = Literal["info", "warning", "critical"]
 
 
 class CamelModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
 
-class Client(CamelModel):
-    id: str
-    name: str
-    account_number: str
-    balance: float
-    card_last4: str
-    card_expiry: str  # "MM/AA"
-    phone: str  # masqué
+class Health(CamelModel):
+    database: Literal["connected", "disconnected"]
 
 
-class SecuritySignals(CamelModel):
-    phone_changed: bool = False
-    new_device: bool = False
-    password_changed: bool = False
+# ---------------------------------------------------------------- paiements
 
 
-class TransactionCreate(CamelModel):
-    sender_id: str
-    receiver_id: str
-    amount: float = Field(gt=0)
-    type: str
-    location: str
-    signals: SecuritySignals = SecuritySignals()
-
-
-class Transaction(CamelModel):
-    id: str
-    created_at: datetime
-    sender_id: str
-    sender_name: str
-    receiver_id: str
-    receiver_name: str
+class TransactionInfo(CamelModel):
+    tx_id: int
+    source_id: str
+    target_id: str
     amount: float
-    type: str
     location: str
-    card_last4: str
-    status: TransactionStatus
-    fraud_score: Optional[float] = None
-    signals: SecuritySignals
+    tx_type: str
 
 
-class Finding(CamelModel):
-    label: str
-    value: str
-    severity: Severity = "info"
+class PaymentCreate(CamelModel):
+    source_id: str = Field(min_length=1, max_length=64)
+    target_id: str = Field(min_length=1, max_length=64)
+    amount: float = Field(gt=0, le=1_000_000_000, allow_inf_nan=False)
+    location: str = Field(min_length=1, max_length=64)
+    tx_type: str = Field(min_length=1, max_length=64)
 
 
-class AgentResult(CamelModel):
-    agent: AgentName
-    status: Literal["running", "done", "failed"]
-    started_at: datetime
-    finished_at: Optional[datetime] = None
-    score: Optional[float] = None
-    summary: str = ""
-    findings: list[Finding] = []
-
-
-class Report(CamelModel):
-    facts: list[str]
-    hypotheses: list[str]
-    recommendation: str
-    recommended_action: Decision
-
-
-class TimelineEvent(CamelModel):
-    at: datetime
-    label: str
-
-
-class Alert(CamelModel):
-    id: str
-    transaction_id: str
-    created_at: datetime
-    status: AlertStatus
-    decision: Optional[Decision] = None
+class Payment(TransactionInfo):
+    # Vides pour les anciennes transactions du jeu de données S-FFSD.
+    status: Optional[PaymentStatus] = None
+    is_alert: bool = False
+    score: Optional[int] = None
+    reasons: list[str] = []
+    created_at: Optional[datetime] = None
     decided_at: Optional[datetime] = None
-    fraud_score: float
-    main_reason: str
-    sender_name: str
-    receiver_name: str
-    amount: float
+    investigation_id: Optional[str] = None
+    investigation_status: Optional[str] = None
+    risk_level: Optional[RiskLevel] = None
 
 
-class AlertDetail(Alert):
-    transaction: Transaction
-    agent_results: list[AgentResult]
-    report: Optional[Report] = None
-    timeline: list[TimelineEvent]
+class SenderProfile(CamelModel):
+    account_id: str
+    tx_count: int
+    average_amount: float
+    usual_target: str
+    usual_location: str
+    usual_type: str
+    # Valeurs jamais utilisées par ce client, pour simuler un compte piraté.
+    new_target: str
+    new_location: str
+    new_type: str
+
+
+class DecisionEntry(CamelModel):
+    at: datetime
+    decision: Decision
+    comment: str = ""
+
+
+class AlertDetail(Payment):
+    history: list[DecisionEntry]
+    sender_tx_count: int
+    sender_average_amount: Optional[float] = None
 
 
 class DecisionRequest(CamelModel):
     decision: Decision
-    comment: Optional[str] = None
+    comment: str = Field(default="", max_length=1000)
+
+
+class SimulatorOptions(CamelModel):
+    senders: list[str]
+    targets: list[str]
+    locations: list[str]
+    types: list[str]
+    restricted_target: str
 
 
 class Stats(CamelModel):
-    transactions_today: int
-    open_alerts: int
-    blocked: int
-    avg_decision_minutes: Optional[float] = None
-
-
-class Health(CamelModel):
-    database: Literal["connected", "disconnected"]
-    mode: Literal["mock", "api"] = "api"
-
-
-class LiveEvent(CamelModel):
-    """Message envoyé sur le WebSocket /ws/events."""
-
-    type: Literal["transaction.created", "transaction.updated", "alert.created", "alert.updated"]
-    payload: dict
+    payments_today: int
+    auto_approved_today: int
+    to_review: int
+    waiting_client: int
+    blocked_amount: float
+    false_alerts: int  # alertes validées par l'analyste
+    confirmed_frauds: int  # alertes bloquées par l'analyste
 
 
 # ---------------------------------------------------------------- enquêtes (agents LangGraph)
-
-RiskLevel = Literal["low", "medium", "high", "critical"]
-
 
 class InvestigateRequest(CamelModel):
     tx_id: int = Field(gt=0, le=2**63 - 1)
@@ -147,15 +113,6 @@ class InvestigateRequest(CamelModel):
 
 class InvestigationStarted(CamelModel):
     investigation_id: str
-
-
-class InvestigatedTransaction(CamelModel):
-    tx_id: int
-    source_id: str
-    target_id: str
-    amount: float
-    location: str
-    tx_type: str
 
 
 class Investigation(CamelModel):
@@ -167,7 +124,7 @@ class Investigation(CamelModel):
     cycle_count: int
     created_at: datetime
     completed_at: Optional[datetime] = None
-    transaction: InvestigatedTransaction
+    transaction: TransactionInfo
     selected_agents: list[str]  # choisis par le superviseur
     finished_agents: list[str]  # ceux qui ont déjà enregistré un résultat
     error: Optional[str] = None

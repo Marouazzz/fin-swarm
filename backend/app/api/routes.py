@@ -1,105 +1,100 @@
-"""Routes REST appelées par le frontend (voir frontend/src/api/client.ts).
+"""Routes des paiements et des alertes, appelées par frontend/src/api/platform.ts."""
+from typing import Literal, Optional
 
-Chaque route renvoie pour l'instant 501 "Not Implemented", sauf /api/health.
-Les signatures, les paramètres et les modèles de réponse sont le contrat à respecter.
-"""
-from typing import Literal
+from fastapi import APIRouter, HTTPException, Query
 
-from fastapi import APIRouter, Query
-
-from .. import db
+from .. import db, payments
 from ..schemas import (
-    Alert,
     AlertDetail,
-    Client,
     DecisionRequest,
     Health,
+    Payment,
+    PaymentCreate,
+    SenderProfile,
+    SimulatorOptions,
     Stats,
-    Transaction,
-    TransactionCreate,
 )
 
 router = APIRouter(prefix="/api")
 
 
-@router.get("/health", response_model=Health, response_model_by_alias=True)
+@router.get("/health", response_model=Health, tags=["état"])
 def health() -> Health:
-    """État de la base. Affiché en haut à droite du frontend."""
-    return Health(database="connected" if db.ping() else "disconnected", mode="api")
+    """État de la base. Affiché en haut à droite du site."""
+    return Health(database="connected" if db.ping() else "disconnected")
 
 
-@router.get("/clients", response_model=list[Client], response_model_by_alias=True)
-def list_clients() -> list[Client]:
-    """Liste des clients avec leur carte (4 derniers chiffres) et leur solde.
-
-    TODO : SELECT clients JOIN cards.
-    """
-    raise NotImplementedError("GET /api/clients")
+@router.get("/stats", response_model=Stats, tags=["alertes"])
+def stats():
+    """Chiffres de la page Alertes."""
+    return payments.stats()
 
 
-@router.get("/transactions", response_model=list[Transaction], response_model_by_alias=True)
-def list_transactions(limit: int = Query(50, ge=1, le=500)) -> list[Transaction]:
-    """Dernières transactions, de la plus récente à la plus ancienne.
-
-    TODO : SELECT … FROM transactions JOIN clients (noms émetteur/bénéficiaire) ORDER BY created_at DESC LIMIT %s.
-    """
-    raise NotImplementedError("GET /api/transactions")
-
-
-@router.post("/transactions", response_model=Transaction, response_model_by_alias=True, status_code=201)
-def create_transaction(body: TransactionCreate) -> Transaction:
-    """Crée une transaction (appelé par le simulateur).
-
-    TODO :
-      - vérifier que sender_id != receiver_id et que les deux clients existent (sinon 400) ;
-      - générer l'id : 'TX-' || nextval('transaction_number') ;
-      - INSERT avec status='received' et les signaux ;
-      - enregistrer les signaux dans security_events si besoin ;
-      - le trigger PostgreSQL envoie NOTIFY new_transaction → pipeline.process_transaction ;
-      - diffuser "transaction.created" (realtime.manager.broadcast) ;
-      - renvoyer la transaction créée.
-    """
-    raise NotImplementedError("POST /api/transactions")
+@router.get("/transactions", response_model=list[Payment], tags=["paiements"])
+def list_transactions(
+    search: str = Query("", max_length=64),
+    status: Literal["all", "approved", "to_review", "waiting_client", "blocked"] = "all",
+    before: Optional[int] = Query(None, ge=0, le=2**63 - 1),
+    limit: int = Query(50, ge=1, le=200),
+):
+    """Transactions, les plus récentes d'abord. `before` sert à lire la suite."""
+    return payments.list_payments(search.strip(), status, before, limit)
 
 
-@router.get("/alerts", response_model=list[Alert], response_model_by_alias=True)
-def list_alerts(status: Literal["open", "closed", "all"] = "open") -> list[Alert]:
-    """Alertes filtrées par statut, les plus récentes d'abord.
-
-    TODO : SELECT alerts JOIN transactions JOIN clients LEFT JOIN decisions.
-    """
-    raise NotImplementedError("GET /api/alerts")
-
-
-@router.get("/alerts/{alert_id}", response_model=AlertDetail, response_model_by_alias=True)
-def get_alert(alert_id: str) -> AlertDetail:
-    """Détail d'une alerte : transaction, résultats des 3 agents, rapport, déroulé.
-
-    TODO : alerts + transactions + agent_results + reports + decisions + audit_events. 404 si absente.
-    """
-    raise NotImplementedError("GET /api/alerts/{id}")
+@router.post("/payments", response_model=Payment, status_code=201, tags=["paiements"])
+def create_payment(body: PaymentCreate):
+    """Un client fait un paiement : il est enregistré, contrôlé, puis accepté ou mis en attente."""
+    try:
+        return payments.create(body.model_dump())
+    except payments.UnknownAccount as exc:
+        raise HTTPException(400, f"Le compte {exc} n'existe pas, ou ne peut pas avoir ce rôle.")
 
 
-@router.post("/alerts/{alert_id}/decision", response_model=AlertDetail, response_model_by_alias=True)
-def decide(alert_id: str, body: DecisionRequest) -> AlertDetail:
-    """Décision de l'admin.
-
-    TODO :
-      - 404 si l'alerte n'existe pas, 409 si elle est déjà fermée ;
-      - INSERT INTO decisions ; alerts.status = 'closed' ;
-      - transaction : 'approve' → 'approved' (+ soldes), 'block' → 'blocked',
-        'request_verification' → reste 'pending_review' ;
-      - audit_events ; diffuser "transaction.updated" et "alert.updated" ;
-      - renvoyer l'AlertDetail à jour.
-    """
-    raise NotImplementedError("POST /api/alerts/{id}/decision")
+@router.get("/alerts", response_model=list[Payment], tags=["alertes"])
+def list_alerts(status: Literal["open", "closed"] = "open"):
+    """Alertes ouvertes (les plus risquées d'abord) ou traitées (les plus récentes d'abord)."""
+    return payments.list_alerts(closed=status == "closed")
 
 
-@router.get("/stats", response_model=Stats, response_model_by_alias=True)
-def stats() -> Stats:
-    """Chiffres de la page Alertes.
+@router.get("/alerts/{tx_id}", response_model=AlertDetail, tags=["alertes"])
+def get_alert(tx_id: int):
+    """Tout ce que l'analyste doit voir pour décider."""
+    alert = payments.get_alert(tx_id)
+    if alert is None:
+        raise HTTPException(404, f"Aucune alerte pour la transaction {tx_id}.")
+    return alert
 
-    TODO : transactions du jour, alertes ouvertes, transactions bloquées,
-    délai moyen entre alerts.created_at et decisions.decided_at (en minutes).
-    """
-    raise NotImplementedError("GET /api/stats")
+
+@router.post("/alerts/{tx_id}/decision", response_model=AlertDetail, tags=["alertes"])
+def decide(tx_id: int, body: DecisionRequest):
+    """Décision de l'analyste : valider, bloquer, ou demander une vérification au client."""
+    get_alert(tx_id)
+    try:
+        payments.decide(tx_id, body.decision, body.comment.strip())
+    except payments.AlreadyDecided:
+        raise HTTPException(409, "Cette alerte a déjà été traitée. Rechargez la page.")
+    return get_alert(tx_id)
+
+
+@router.post("/alerts/{tx_id}/investigate", response_model=AlertDetail, tags=["alertes"])
+def investigate_again(tx_id: int):
+    """Relance une enquête qui a échoué."""
+    get_alert(tx_id)
+    if not payments.restart_investigation(tx_id):
+        raise HTTPException(409, "Seule une enquête en échec peut être relancée.")
+    return get_alert(tx_id)
+
+
+@router.get("/simulator", response_model=SimulatorOptions, tags=["simulateur"])
+def simulator_options():
+    """Vrais comptes, lieux et types proposés par le simulateur."""
+    return payments.simulator_options()
+
+
+@router.get("/accounts/{account_id}/profile", response_model=SenderProfile, tags=["simulateur"])
+def sender_profile(account_id: str):
+    """Habitudes de paiement d'un client."""
+    profile = payments.sender_profile(account_id)
+    if profile is None:
+        raise HTTPException(404, f"Le client {account_id} n'a pas assez de paiements connus.")
+    return profile

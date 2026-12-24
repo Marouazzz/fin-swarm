@@ -1,35 +1,18 @@
-import { useState } from "react";
 import { Link } from "react-router-dom";
-import { api, type AlertStatus } from "../api";
-import { ErrorBox, Loading, ScoreBar } from "../components/ui";
+import { api, type Payment } from "../api/platform";
+import { ErrorBox, Loading, RiskBadge, StatusBadge } from "../components/ui";
+import { dateTime, formatAmount, INVESTIGATION_NAMES } from "../format";
 import { useAsync } from "../hooks/useAsync";
-import { useLiveEvents } from "../hooks/useLive";
-import { decisionLabel, mad, shortTime } from "../format";
+import { usePolling } from "../hooks/usePolling";
 
-type Filter = AlertStatus | "all";
-const FILTERS: Array<{ id: Filter; label: string }> = [
-  { id: "open", label: "À traiter" },
-  { id: "closed", label: "Traitées" },
-  { id: "all", label: "Toutes" },
-];
+const investigation = (a: Payment) => (a.investigationStatus ? INVESTIGATION_NAMES[a.investigationStatus] : "En file d'attente");
 
+/** File de travail de l'analyste : les paiements suspects, du plus risqué au moins risqué. */
 export default function Alerts() {
-  const [filter, setFilter] = useState<Filter>("open");
-  const [query, setQuery] = useState("");
-  const alerts = useAsync(() => api.listAlerts(filter), [filter]);
+  const alerts = useAsync(() => api.alerts("open"));
   const stats = useAsync(() => api.stats());
-
-  useLiveEvents((e) => {
-    if (e.type.startsWith("alert.") || e.type === "transaction.created") {
-      void alerts.reload();
-      void stats.reload();
-    }
-  });
-
-  const q = query.trim().toLowerCase();
-  const rows = (alerts.data ?? []).filter(
-    (a) => !q || [a.transactionId, a.senderName, a.receiverName].some((v) => v.toLowerCase().includes(q)),
-  );
+  usePolling(alerts.reload, 3000);
+  usePolling(stats.reload, 3000);
   const s = stats.data;
 
   return (
@@ -37,92 +20,76 @@ export default function Alerts() {
       <div className="pagehead">
         <div>
           <h1>Alertes</h1>
-          <p className="muted">Transactions mises en attente par l'Agent de détection.</p>
+          <p className="muted">Paiements suspects mis en attente, du plus risqué au moins risqué.</p>
         </div>
         <dl className="kpis">
           <div>
-            <dt>Transactions aujourd'hui</dt>
-            <dd>{s ? s.transactionsToday.toLocaleString("fr-FR") : "—"}</dd>
+            <dt>Paiements aujourd'hui</dt>
+            <dd>{s ? s.paymentsToday : "—"}</dd>
+          </div>
+          <div>
+            <dt>Acceptés automatiquement</dt>
+            <dd>{s ? s.autoApprovedToday : "—"}</dd>
           </div>
           <div>
             <dt>À traiter</dt>
-            <dd className={s && s.openAlerts > 0 ? "risk--high" : ""}>{s ? s.openAlerts : "—"}</dd>
+            <dd className={s?.toReview ? "risk--high" : ""}>{s ? s.toReview : "—"}</dd>
           </div>
           <div>
-            <dt>Bloquées</dt>
-            <dd>{s ? s.blocked : "—"}</dd>
-          </div>
-          <div>
-            <dt>Délai moyen de décision</dt>
-            <dd>{s?.avgDecisionMinutes != null ? `${s.avgDecisionMinutes} min` : "—"}</dd>
+            <dt>Attente client</dt>
+            <dd>{s ? s.waitingClient : "—"}</dd>
           </div>
         </dl>
       </div>
 
       <section className="card card--flush">
-        <div className="toolbar">
-          <div className="tabs" role="tablist" aria-label="Filtrer les alertes">
-            {FILTERS.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                role="tab"
-                aria-selected={filter === f.id}
-                className={`tab${filter === f.id ? " tab--active" : ""}`}
-                onClick={() => setFilter(f.id)}
-              >
-                {f.label}
-                {f.id === "open" && s ? ` · ${s.openAlerts}` : ""}
-              </button>
-            ))}
-          </div>
-          <label className="search">
-            <span className="sr-only">Rechercher</span>
-            <input placeholder="Rechercher un client ou une transaction" value={query} onChange={(e) => setQuery(e.target.value)} />
-          </label>
-        </div>
-
-        {alerts.loading && !alerts.data ? (
-          <div className="pad">
-            <Loading />
-          </div>
-        ) : alerts.error ? (
+        {alerts.error ? (
           <div className="pad">
             <ErrorBox message={alerts.error} onRetry={alerts.reload} />
           </div>
-        ) : rows.length === 0 ? (
-          <p className="empty">{filter === "open" ? "Aucune alerte à traiter. Tout est calme." : "Aucune alerte."}</p>
+        ) : !alerts.data ? (
+          <div className="pad">
+            <Loading />
+          </div>
+        ) : alerts.data.length === 0 ? (
+          <p className="empty">
+            Aucune alerte à traiter. Pour en créer une, envoyez un paiement suspect depuis le <Link to="/simulator">simulateur</Link>.
+          </p>
         ) : (
           <div className="tablewrap">
             <table className="table">
               <thead>
                 <tr>
-                  <th scope="col">Heure</th>
-                  <th scope="col">Transaction</th>
-                  <th scope="col">Client → Bénéficiaire</th>
+                  <th scope="col">Reçu le</th>
+                  <th scope="col">N°</th>
+                  <th scope="col">Client → Destinataire</th>
                   <th scope="col" className="num">Montant</th>
-                  <th scope="col">Score fraude</th>
-                  <th scope="col">Raison principale</th>
-                  {filter !== "open" && <th scope="col">Décision</th>}
+                  <th scope="col">Pourquoi</th>
+                  <th scope="col">Enquête des agents</th>
+                  <th scope="col">Risque</th>
+                  <th scope="col">Statut</th>
                   <th scope="col" className="num">Action</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((a) => (
-                  <tr key={a.id} className={a.status === "open" && a.fraudScore >= 0.8 ? "row--hot" : ""}>
-                    <td>{shortTime(a.createdAt)}</td>
-                    <th scope="row">{a.transactionId}</th>
+                {alerts.data.map((a) => (
+                  <tr key={a.txId}>
+                    <td>{a.createdAt && dateTime(a.createdAt)}</td>
+                    <th scope="row">{a.txId}</th>
                     <td>
-                      {a.senderName} → {a.receiverName}
+                      {a.sourceId} → {a.targetId}
                     </td>
-                    <td className="num strong">{mad(a.amount)}</td>
+                    <td className="num strong">{formatAmount(a.amount)}</td>
+                    <td className="wrap">{a.reasons[0]}{a.reasons.length > 1 && ` (+${a.reasons.length - 1})`}</td>
+                    <td>{investigation(a)}</td>
                     <td>
-                      <ScoreBar value={a.fraudScore} />
+                      <RiskBadge level={a.riskLevel} />
                     </td>
-                    <td className="wrap">{a.mainReason}</td>
-                    {filter !== "open" && <td>{a.decision ? decisionLabel[a.decision] : "À traiter"}</td>}
+                    <td>
+                      <StatusBadge status={a.status} />
+                    </td>
                     <td className="num">
-                      <Link to={`/alerts/${a.id}`} className="strong">
+                      <Link to={`/alerts/${a.txId}`} className="strong">
                         Ouvrir
                       </Link>
                     </td>
@@ -133,7 +100,6 @@ export default function Alerts() {
           </div>
         )}
       </section>
-      <p className="small muted">Seuil d'alerte : score ≥ 0,50</p>
     </>
   );
 }
