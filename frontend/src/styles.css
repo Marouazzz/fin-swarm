@@ -174,13 +174,24 @@ code { font-size: 13px; background: var(--line-soft); padding: 1px 6px; border-r
 .steps li { border-top: 3px solid var(--ink); padding-top: 10px; font-size: 14px; font-weight: 500; }
 .steps__now { border-top-color: var(--high) !important; color: var(--high); font-weight: 600 !important; }
 
+/* Enquêtes */
+.launch { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.launch label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.launch input { height: 44px; width: 220px; border: 1px solid #d1d5db; border-radius: 8px; padding: 0 12px; font-size: 14px; font-family: inherit; }
+.risk { font-weight: 700; }
+.risk--critical { color: var(--high); }
+.summary { font-size: 15px; line-height: 1.6; }
+.cols2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+.steps__done { border-top-color: var(--ok) !important; }
+.steps__todo { border-top-color: var(--line) !important; color: var(--muted); }
+
 /* Notification */
 .toast { position: fixed; right: 24px; bottom: 24px; z-index: 20; max-width: 520px; display: flex; align-items: center; gap: 14px; background: var(--surface); border: 1px solid #fecaca; border-radius: 14px; padding: 14px 14px 14px 18px; box-shadow: 0 12px 32px rgba(17, 24, 39, 0.14); }
 .toast > div { flex: 1; min-width: 0; }
 
 @media (max-width: 900px) {
   .container { padding: 0 16px; }
-  .agents { grid-template-columns: 1fr; }
+  .agents, .cols2 { grid-template-columns: 1fr; }
   .decision { align-items: stretch; }
   .decision input { min-width: 0; }
   .kpis { gap: 20px; }

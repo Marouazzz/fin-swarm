@@ -1,4 +1,12 @@
 import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Dossier des agents LangGraph, et leur configuration (base, Ollama, GNN).
+# Le backend lit le même fichier agents/.env, pour utiliser la même base que les agents.
+AGENTS_DIR = Path(__file__).resolve().parents[2] / "agents"
+load_dotenv(AGENTS_DIR / ".env")
 
 # Chaîne de connexion PostgreSQL. Voir backend/.env.example
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/finswarm")

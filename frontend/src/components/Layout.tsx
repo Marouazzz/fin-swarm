@@ -41,6 +41,9 @@ export default function Layout() {
             <NavLink to="/alerts" className={link} onClick={() => setUnread(0)}>
               Alertes
             </NavLink>
+            <NavLink to="/investigations" className={link}>
+              Enquêtes
+            </NavLink>
             <NavLink to="/transactions" className={link}>
               Transactions
             </NavLink>

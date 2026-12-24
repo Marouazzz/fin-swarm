@@ -2,6 +2,7 @@ fastapi>=0.115
 uvicorn[standard]>=0.32
 psycopg[binary]>=3.2
 pydantic>=2.9
+python-dotenv>=1.0
 # Pour les agents (à décommenter selon les besoins de l'équipe) :
 # scikit-learn>=1.5      # Isolation Forest
 # numpy>=1.26

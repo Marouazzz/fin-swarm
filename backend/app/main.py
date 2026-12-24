@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from .api.investigations import router as investigations_router
 from .api.routes import router
 from .config import CORS_ORIGINS
 from .realtime import listen_new_transactions, manager
@@ -40,6 +41,7 @@ async def not_implemented(_: Request, exc: NotImplementedError) -> JSONResponse:
 
 
 app.include_router(router)
+app.include_router(investigations_router)
 
 
 @app.websocket("/ws/events")
