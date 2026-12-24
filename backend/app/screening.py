@@ -24,30 +24,29 @@ TRUSTED = """
 """
 
 
-def _behavior(tx_id: int) -> dict:
+def _behavior(conn, tx_id: int) -> dict:
     """Mêmes signaux que l'agent de comportement, mais comparés aux paiements de confiance."""
-    with db.get_conn() as conn:
-        row = conn.execute(
-            f"""
-            SELECT p.amount AS current_amount, h.*,
-                   (SELECT count(*) FROM transactions r
-                    WHERE r.source_id = p.source_id AND r.tx_id <> p.tx_id
-                      AND abs(r.time_step - p.time_step) <= 10) AS recent_tx_count
-            FROM transactions p
-            CROSS JOIN LATERAL (
-                SELECT count(*) AS history_tx_count,
-                       COALESCE(avg(t.amount), 0) AS average_amount,
-                       COALESCE(stddev(t.amount), 0) AS std_amount,
-                       count(*) FILTER (WHERE t.target_id = p.target_id) = 0 AS is_new_target,
-                       count(*) FILTER (WHERE t.location = p.location) = 0 AS is_new_location,
-                       count(*) FILTER (WHERE t.tx_type = p.tx_type) = 0 AS is_new_type
-                FROM transactions t
-                WHERE t.source_id = p.source_id AND t.tx_id <> p.tx_id AND {TRUSTED}
-            ) h
-            WHERE p.tx_id = %s
-            """,
-            (tx_id,),
-        ).fetchone()
+    row = conn.execute(
+        f"""
+        SELECT p.amount AS current_amount, h.*,
+               (SELECT count(*) FROM transactions r
+                WHERE r.source_id = p.source_id AND r.tx_id <> p.tx_id
+                  AND abs(r.time_step - p.time_step) <= 10) AS recent_tx_count
+        FROM transactions p
+        CROSS JOIN LATERAL (
+            SELECT count(*) AS history_tx_count,
+                   COALESCE(avg(t.amount), 0) AS average_amount,
+                   COALESCE(stddev(t.amount), 0) AS std_amount,
+                   count(*) FILTER (WHERE t.target_id = p.target_id) = 0 AS is_new_target,
+                   count(*) FILTER (WHERE t.location = p.location) = 0 AS is_new_location,
+                   count(*) FILTER (WHERE t.tx_type = p.tx_type) = 0 AS is_new_type
+            FROM transactions t
+            WHERE t.source_id = p.source_id AND t.tx_id <> p.tx_id AND {TRUSTED}
+        ) h
+        WHERE p.tx_id = %s
+        """,
+        (tx_id,),
+    ).fetchone()
     excess = row["current_amount"] - row["average_amount"]
     row["is_amount_spike"] = row["history_tx_count"] > 0 and (
         (row["std_amount"] > 0 and excess / row["std_amount"] > 2.5)
@@ -65,7 +64,8 @@ def _gnn_prediction(tx_id: int) -> dict | None:
         return None
     try:
         data = get_neighbor_transactions(tx_id)
-        prediction = call_gnn_service(data["target"], data["neighbors"])
+        # label 2 = inconnu. Le modèle ne doit pas recevoir la réponse d'une ancienne transaction.
+        prediction = call_gnn_service({**data["target"], "label": 2}, data["neighbors"])
         return {"fraud_probability": round(float(prediction["fraud_probability"]), 4)}
     except Exception:
         logger.exception("GNN ignoré pour le contrôle du paiement %s", tx_id)
@@ -89,26 +89,41 @@ def _hijack_reason(behavior: dict) -> str | None:
     )
 
 
-def screen(tx_id: int) -> tuple[int, list[str]]:
-    """Renvoie le score du paiement et ses raisons, en français."""
+def analyze(conn, tx_id: int, use_gnn: bool = True) -> dict:
+    """Score d'une transaction, facteurs de risque et valeurs utilisées. N'écrit rien."""
     add_agents_to_path()
     from tools.compliance import evaluate_compliance
     from tools.report import assess_risk
 
-    behavior = _behavior(tx_id)
+    features = _behavior(conn, tx_id)
     findings = {
         "compliance": {"evidence_refs": [evaluate_compliance(tx_id)]},
-        "behavioral_analyst": {"evidence_refs": [{"flags": [k for k, v in behavior.items() if v is True]}]},
+        "behavioral_analyst": {"evidence_refs": [{"flags": [k for k, v in features.items() if v is True]}]},
     }
     # Les fraudes liées ne sont pas cherchées ici : c'est le travail de l'enquête.
     impact = {
-        "breakdown": {"target_transaction": behavior["current_amount"]},
+        "breakdown": {"target_transaction": features["current_amount"]},
         "confirmed_fraud": {"sender_tx_count": 0, "receiver_tx_count": 0},
     }
-    risk = assess_risk(findings, _gnn_prediction(tx_id), impact, validated=True)
-    # La raison la plus grave d'abord. Le soupçon de piratage résume les signaux de comportement.
-    factors = sorted(risk["factors"], key=lambda f: -f["points"])
-    hijack = _hijack_reason(behavior)
-    if hijack:
-        factors = [f for f in factors if f["source"] != "behavioral_analyst"]
-    return risk["score"], ([hijack] if hijack else []) + [f["reason"] for f in factors]
+    prediction = _gnn_prediction(tx_id) if use_gnn else None
+    risk = assess_risk(findings, prediction, impact, validated=True)
+    # La raison la plus grave d'abord.
+    return {
+        "score": risk["score"],
+        "level": risk["level"],
+        "factors": sorted(risk["factors"], key=lambda f: -f["points"]),
+        "features": features,
+        "fraud_probability": prediction["fraud_probability"] if prediction else None,
+        "hijack_reason": _hijack_reason(features),
+    }
+
+
+def screen(tx_id: int) -> tuple[int, list[str]]:
+    """Renvoie le score du paiement et ses raisons, en français."""
+    with db.get_conn() as conn:
+        result = analyze(conn, tx_id)
+    reasons = result["factors"]
+    if result["hijack_reason"]:
+        # Le soupçon de piratage résume les signaux de comportement.
+        reasons = [f for f in reasons if f["source"] != "behavioral_analyst"]
+    return result["score"], [r for r in [result["hijack_reason"]] if r] + [f["reason"] for f in reasons]

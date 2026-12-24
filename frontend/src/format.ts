@@ -31,3 +31,12 @@ export const INVESTIGATION_NAMES: Record<InvestigationStatus, string> = {
   pending: "Terminée, preuves à vérifier",
   failed: "Échec",
 };
+
+export const formatPercent = (n: number) => n.toLocaleString("fr-FR", { style: "percent", maximumFractionDigits: 1 });
+
+export const RISK_COLORS: Record<RiskLevel, string> = {
+  low: "var(--ok)",
+  medium: "var(--medium)",
+  high: "var(--high)",
+  critical: "var(--high)",
+};

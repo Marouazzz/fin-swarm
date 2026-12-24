@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import type { RiskLevel } from "../api/investigations";
+import { useAnalyst } from "../analyst";
 import { api, type AlertDetail as Alert, type Decision } from "../api/platform";
+import DetectionPanel from "../components/DetectionPanel";
 import InvestigationPanel from "../components/InvestigationPanel";
-import { Card, ErrorBox, Loading, StatusBadge } from "../components/ui";
+import { Card, Confirm, ErrorBox, Loading, PageHead, StatusBadge } from "../components/ui";
 import { dateTime, DECISION_NAMES, formatAmount } from "../format";
 import { useAsync } from "../hooks/useAsync";
 import { usePolling } from "../hooks/usePolling";
@@ -21,6 +23,8 @@ export default function AlertDetail() {
   const { id = "" } = useParams();
   const alert = useAsync(() => api.alert(id), [id]);
   const [comment, setComment] = useState("");
+  const [confirming, setConfirming] = useState<"approve" | "block" | null>(null);
+  const analyst = useAnalyst();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const a = alert.data;
@@ -41,22 +45,23 @@ export default function AlertDetail() {
       setBusy(false);
     }
   };
-  const decide = (d: Decision) => run(() => api.decide(a.txId, d, comment));
+  const decide = (d: Decision) => run(() => api.decide(a.txId, d, comment, analyst));
 
   return (
     <>
-      <div className="pagehead">
-        <div>
-          <div className="small muted">
+      <PageHead
+        back={
+          <>
             <Link to="/alerts">Alertes</Link> / Paiement {a.txId}
-          </div>
-          <h1 className="h1--big">
-            {formatAmount(a.amount)} · {a.sourceId} → {a.targetId}
-          </h1>
-          <div className="muted">
+          </>
+        }
+        title={`${formatAmount(a.amount)} · ${a.sourceId} → ${a.targetId}`}
+        text={
+          <>
             Lieu {a.location} · Type {a.txType} · {a.createdAt && dateTime(a.createdAt)} · <StatusBadge status={a.status} />
-          </div>
-        </div>
+          </>
+        }
+      >
         {open && (
           <div className="decision">
             <label className="sr-only" htmlFor="comment">
@@ -64,7 +69,7 @@ export default function AlertDetail() {
             </label>
             <input id="comment" maxLength={1000} placeholder="Raison de la décision (facultatif)" value={comment} onChange={(e) => setComment(e.target.value)} />
             <div className="decision__buttons">
-              <button type="button" className="btn" disabled={busy} onClick={() => decide("approve")}>
+              <button type="button" className="btn" disabled={busy} onClick={() => setConfirming("approve")}>
                 Valider
               </button>
               {a.status === "to_review" && (
@@ -72,14 +77,14 @@ export default function AlertDetail() {
                   Vérifier avec le client
                 </button>
               )}
-              <button type="button" className="btn btn--danger" disabled={busy} onClick={() => decide("block")}>
+              <button type="button" className="btn btn--danger" disabled={busy} onClick={() => setConfirming("block")}>
                 Bloquer
               </button>
             </div>
             <p className="hint">
-              {a.riskLevel ? (
+              {a.investigatedLevel ? (
                 <>
-                  Suggestion des agents : <b>{SUGGESTION[a.riskLevel]}</b>
+                  Suggestion des agents : <b>{SUGGESTION[a.investigatedLevel]}</b>
                 </>
               ) : (
                 "Conseil : attendez le rapport des agents avant de décider."
@@ -87,7 +92,24 @@ export default function AlertDetail() {
             </p>
           </div>
         )}
-      </div>
+      </PageHead>
+      {confirming && (
+        <Confirm
+          title={confirming === "block" ? "Bloquer ce paiement ?" : "Valider ce paiement ?"}
+          text={
+            confirming === "block"
+              ? "Le paiement sera refusé et classé comme fraude. Cette décision est définitive."
+              : "Le paiement sera accepté et classé comme fausse alerte. Cette décision est définitive."
+          }
+          action={confirming === "block" ? "Bloquer" : "Valider"}
+          danger={confirming === "block"}
+          onClose={() => setConfirming(null)}
+          onConfirm={() => {
+            setConfirming(null);
+            void decide(confirming);
+          }}
+        />
+      )}
 
       {(error ?? alert.error) && <ErrorBox message={(error ?? alert.error)!} />}
       {a.status === "waiting_client" && (
@@ -122,12 +144,15 @@ export default function AlertDetail() {
         </Card>
       </div>
 
+      <DetectionPanel txId={a.txId} />
+
       {a.history.length > 0 && (
         <Card title="Décisions de l'analyste">
           <ul className="list">
             {a.history.map((h) => (
               <li key={h.at}>
                 {dateTime(h.at)} · <b>{DECISION_NAMES[h.decision]}</b>
+                {h.analyst && ` par ${h.analyst}`}
                 {h.comment && ` : ${h.comment}`}
               </li>
             ))}

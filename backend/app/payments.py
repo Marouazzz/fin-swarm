@@ -13,16 +13,26 @@ logger = logging.getLogger("uvicorn.error")
 
 DECISION_STATUS = {"approve": "approved", "block": "blocked", "request_verification": "waiting_client"}
 
-SELECT_PAYMENT = """
-    SELECT t.tx_id, t.source_id, t.target_id, t.amount, t.location, t.tx_type,
+# Niveau après enquête, sinon celui du contrôle automatique. Mêmes seuils que RISK_LEVELS (risk_rules.py).
+LEVEL = """COALESCE(i.risk_level, CASE WHEN r.score >= 6 THEN 'critical' WHEN r.score >= 4 THEN 'high'
+                                       WHEN r.score >= 2 THEN 'medium' WHEN r.score >= 0 THEN 'low' END)"""
+
+SELECT_PAYMENT = f"""
+    SELECT t.tx_id, t.time_step, t.source_id, t.target_id, t.amount, t.location, t.tx_type,
            r.status, COALESCE(r.is_alert, false) AS is_alert, r.score,
            COALESCE(r.reasons, '[]') AS reasons, r.created_at, r.decided_at,
            COALESCE(r.history, '[]') AS history,
-           r.investigation_id::text AS investigation_id,
-           i.status AS investigation_status, i.risk_level
+           i.investigation_id::text AS investigation_id,
+           i.status AS investigation_status, i.gnn_score AS fraud_probability, i.risk_level AS investigated_level,
+           {LEVEL} AS risk_level
     FROM transactions t
     LEFT JOIN payment_reviews r ON r.tx_id = t.tx_id
-    LEFT JOIN investigations i ON i.investigation_id = r.investigation_id
+    -- Une alerte a sa propre enquête. Pour les autres : la dernière enquête lancée à la main.
+    LEFT JOIN LATERAL (
+        SELECT * FROM investigations v
+        WHERE CASE WHEN r.is_alert THEN v.investigation_id = r.investigation_id ELSE v.target_tx_id = t.tx_id END
+        ORDER BY v.created_at DESC LIMIT 1
+    ) i ON true
 """
 
 
@@ -93,7 +103,7 @@ def get(tx_id: int) -> Optional[dict[str, Any]]:
         return conn.execute(SELECT_PAYMENT + " WHERE t.tx_id = %s", (tx_id,)).fetchone()
 
 
-def list_payments(search: str, status: str, before: Optional[int], limit: int) -> list[dict[str, Any]]:
+def list_payments(search: str, status: str, risk: str, before: Optional[int], limit: int) -> list[dict[str, Any]]:
     """Transactions, les plus récentes d'abord. `search` : un numéro ou un compte exact."""
     where, params = ["true"], []
     if search.isdigit():
@@ -105,6 +115,9 @@ def list_payments(search: str, status: str, before: Optional[int], limit: int) -
     if status != "all":
         where.append("r.status = %s")
         params.append(status)
+    if risk != "all":
+        where.append(f"{LEVEL} = ANY(%s)")
+        params.append(["high", "critical"] if risk == "high" else [risk])
     if before is not None:
         where.append("t.tx_id < %s")
         params.append(before)
@@ -159,7 +172,7 @@ def stats() -> dict[str, Any]:
 # ---------------------------------------------------------------- décision
 
 
-def decide(tx_id: int, decision: str, comment: str) -> None:
+def decide(tx_id: int, decision: str, comment: str, analyst: str = "") -> None:
     """Enregistre la décision. Une décision finale devient un cas connu pour les prochaines enquêtes."""
     status = DECISION_STATUS[decision]
     allowed = ["to_review"] if decision == "request_verification" else ["to_review", "waiting_client"]
@@ -170,18 +183,19 @@ def decide(tx_id: int, decision: str, comment: str) -> None:
             SET status = %s,
                 decided_at = CASE WHEN %s = 'waiting_client' THEN NULL ELSE now() END,
                 history = history || jsonb_build_array(
-                    jsonb_build_object('at', now(), 'decision', %s::text, 'comment', %s::text))
+                    jsonb_build_object('at', now(), 'decision', %s::text, 'comment', %s::text,
+                                       'analyst', %s::text))
             WHERE tx_id = %s AND is_alert AND status = ANY(%s)
             RETURNING investigation_id
             """,
-            (status, status, decision, comment, tx_id, allowed),
+            (status, status, decision, comment, analyst, tx_id, allowed),
         ).fetchone()
         if row is None:
             raise AlreadyDecided
         if row["investigation_id"]:
             conn.execute(
                 "INSERT INTO audit_events (investigation_id, actor, action, details) VALUES (%s, 'analyst', %s, %s)",
-                (row["investigation_id"], f"payment_{status}", Jsonb({"tx_id": tx_id, "comment": comment})),
+                (row["investigation_id"], f"payment_{status}", Jsonb({"tx_id": tx_id, "comment": comment, "analyst": analyst})),
             )
         if decision != "request_verification":
             fraud = decision == "block"

@@ -1,7 +1,5 @@
 import { Link } from "react-router-dom";
-import { api } from "../api/platform";
-import { HeroArt } from "../components/art";
-import { useAsync } from "../hooks/useAsync";
+import { Card, PageHead } from "../components/ui";
 
 const DECISIONS = [
   {
@@ -22,39 +20,41 @@ const DECISIONS = [
 ];
 
 const PAGES = [
+  { to: "/", name: "Tableau de bord", use: "Les chiffres importants et les derniers paiements." },
   { to: "/alerts", name: "Alertes", use: "Votre page de tous les jours : les paiements suspects à traiter." },
-  { to: "/transactions", name: "Transactions", use: "Retrouver un paiement par son numéro ou par un compte, et lancer une enquête." },
+  { to: "/transactions", name: "Transactions", use: "Retrouver un paiement par son numéro ou par un compte, voir son analyse et lancer une enquête." },
+  { to: "/analytics", name: "Analyses", use: "La fraude dans le temps, les types les plus risqués et la qualité des règles." },
   { to: "/history", name: "Historique", use: "Revoir les décisions déjà prises et l'argent bloqué." },
   { to: "/simulator", name: "Simulateur", use: "S'entraîner avec un faux paiement. Il est enregistré dans la base comme les autres." },
 ];
 
-/** Accueil : ce qu'il y a à faire maintenant, et le guide pour les responsables d'agence. */
-export default function Home() {
-  const stats = useAsync(() => api.stats());
-  const s = stats.data;
-  const todo = !s
-    ? "Les agents analysent chaque paiement suspect et vous préparent un rapport. Vous prenez la décision."
-    : s.toReview + s.waitingClient === 0
-      ? "Aucune alerte à traiter pour le moment."
-      : `À traiter : ${s.toReview}. En attente d'un client : ${s.waitingClient}.`;
+const STEPS = [
+  { name: "Paiement", text: "Le client envoie un paiement." },
+  { name: "Contrôle automatique", text: "Règles, habitudes du client et modèle GNN." },
+  { name: "Alerte", text: "Un paiement suspect est mis en attente." },
+  { name: "Enquête des agents", text: "Ils cherchent des preuves et écrivent un rapport." },
+  { name: "Votre décision", text: "Vous validez, vérifiez ou bloquez." },
+];
 
+/** Mode d'emploi pour les responsables d'agence. */
+export default function Guide() {
   return (
     <>
-      <section className="hero">
-        <div className="hero__text">
-          <h1>Protégez les paiements de votre agence</h1>
-          <p>{todo}</p>
-          <Link to="/alerts" className="btn btn--primary">
-            Voir les alertes
-          </Link>
-        </div>
-        <HeroArt />
-      </section>
+      <PageHead title="Guide" text="Pour les responsables d'agence : traiter une alerte, du début à la fin." />
+      <div className="guidepage main">
+        <Card title="Comment un paiement est contrôlé">
+          <ol className="flow">
+            {STEPS.map((s) => (
+              <li key={s.name}>
+                <b>{s.name}</b>
+                {s.text}
+              </li>
+            ))}
+          </ol>
+        </Card>
 
-      <div className="home main">
         <section>
           <h2>Traiter une alerte en 4 étapes</h2>
-          <p className="muted">Guide pour les responsables d'agence.</p>
           <ol className="guide">
             <li>
               <b>1. Ouvrez les alertes</b>
@@ -78,7 +78,7 @@ export default function Home() {
         <section>
           <h2>Quelle décision prendre ?</h2>
           <div className="card card--flush tablewrap">
-            <table className="table">
+            <table className="table table--text">
               <thead>
                 <tr>
                   <th scope="col">Bouton</th>
@@ -103,7 +103,7 @@ export default function Home() {
         <section>
           <h2>Où trouver quoi</h2>
           <div className="card card--flush tablewrap">
-            <table className="table">
+            <table className="table table--text">
               <tbody>
                 {PAGES.map((p) => (
                   <tr key={p.to}>

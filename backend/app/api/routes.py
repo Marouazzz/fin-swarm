@@ -3,16 +3,20 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
-from .. import db, payments
+from .. import analytics, db, payments, screening
 from ..schemas import (
     AlertDetail,
+    Analysis,
+    Analytics,
     DecisionRequest,
     Health,
     Payment,
     PaymentCreate,
+    Performance,
     SenderProfile,
     SimulatorOptions,
     Stats,
+    SystemStatus,
 )
 
 router = APIRouter(prefix="/api")
@@ -34,11 +38,47 @@ def stats():
 def list_transactions(
     search: str = Query("", max_length=64),
     status: Literal["all", "approved", "to_review", "waiting_client", "blocked"] = "all",
+    risk: Literal["all", "low", "medium", "high"] = "all",
     before: Optional[int] = Query(None, ge=0, le=2**63 - 1),
     limit: int = Query(50, ge=1, le=200),
 ):
     """Transactions, les plus récentes d'abord. `before` sert à lire la suite."""
-    return payments.list_payments(search.strip(), status, before, limit)
+    return payments.list_payments(search.strip(), status, risk, before, limit)
+
+
+@router.get("/transactions/{tx_id}", response_model=Payment, tags=["paiements"])
+def get_transaction(tx_id: int):
+    """Une transaction, nouvelle ou ancienne."""
+    payment = payments.get(tx_id)
+    if payment is None:
+        raise HTTPException(404, f"La transaction {tx_id} n'existe pas.")
+    return payment
+
+
+@router.get("/transactions/{tx_id}/analysis", response_model=Analysis, tags=["paiements"])
+def analyze_transaction(tx_id: int):
+    """Contrôle automatique d'une transaction, avec le détail des points. N'écrit rien."""
+    get_transaction(tx_id)
+    with db.get_conn() as conn:
+        return screening.analyze(conn, tx_id)
+
+
+@router.get("/analytics", response_model=Analytics, tags=["statistiques"])
+def get_analytics():
+    """Chiffres et séries du tableau de bord."""
+    return analytics.overview()
+
+
+@router.get("/performance", response_model=Performance, tags=["statistiques"])
+def get_performance():
+    """Qualité du contrôle automatique, mesurée sur des transactions au résultat connu."""
+    return analytics.performance()
+
+
+@router.get("/system", response_model=SystemStatus, tags=["état"])
+def system_status():
+    """État de la base, du GNN et du modèle de langage."""
+    return analytics.system_status()
 
 
 @router.post("/payments", response_model=Payment, status_code=201, tags=["paiements"])
@@ -70,7 +110,7 @@ def decide(tx_id: int, body: DecisionRequest):
     """Décision de l'analyste : valider, bloquer, ou demander une vérification au client."""
     get_alert(tx_id)
     try:
-        payments.decide(tx_id, body.decision, body.comment.strip())
+        payments.decide(tx_id, body.decision, body.comment.strip(), body.analyst.strip())
     except payments.AlreadyDecided:
         raise HTTPException(409, "Cette alerte a déjà été traitée. Rechargez la page.")
     return get_alert(tx_id)

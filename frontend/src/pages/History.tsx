@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { api } from "../api/platform";
-import { ErrorBox, Loading, RiskBadge } from "../components/ui";
-import { dateTime, formatAmount, STATUS_NAMES } from "../format";
+import { ErrorBox, Loading, PageHead, RiskBadge, StatusBadge } from "../components/ui";
+import { dateTime, formatAmount } from "../format";
 import { useAsync } from "../hooks/useAsync";
 
 /** Alertes traitées. Les agents s'en servent comme cas connus pour les prochaines enquêtes. */
@@ -12,11 +12,7 @@ export default function History() {
 
   return (
     <>
-      <div className="pagehead">
-        <div>
-          <h1>Historique</h1>
-          <p className="muted">Alertes traitées. Les agents réutilisent ces décisions dans leurs prochaines enquêtes.</p>
-        </div>
+      <PageHead title="Historique" text="Alertes traitées. Les agents réutilisent ces décisions dans leurs prochaines enquêtes.">
         <dl className="kpis">
           <div>
             <dt>Fraudes bloquées</dt>
@@ -31,7 +27,7 @@ export default function History() {
             <dd>{s ? s.falseAlerts : "—"}</dd>
           </div>
         </dl>
-      </div>
+      </PageHead>
       <section className="card card--flush">
         {alerts.error ? (
           <div className="pad">
@@ -69,7 +65,7 @@ export default function History() {
                     <td>
                       <RiskBadge level={a.riskLevel} />
                     </td>
-                    <td>{a.status && <span className={`decision-tag decision-tag--${a.status}`}>{STATUS_NAMES[a.status]}</span>}</td>
+                    <td><StatusBadge status={a.status} /></td>
                     <td className="num">
                       <Link to={`/alerts/${a.txId}`}>Voir</Link>
                     </td>

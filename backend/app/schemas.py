@@ -45,6 +45,7 @@ class PaymentCreate(CamelModel):
 
 
 class Payment(TransactionInfo):
+    time_step: int  # horloge du jeu de données
     # Vides pour les anciennes transactions du jeu de données S-FFSD.
     status: Optional[PaymentStatus] = None
     is_alert: bool = False
@@ -54,7 +55,9 @@ class Payment(TransactionInfo):
     decided_at: Optional[datetime] = None
     investigation_id: Optional[str] = None
     investigation_status: Optional[str] = None
-    risk_level: Optional[RiskLevel] = None
+    risk_level: Optional[RiskLevel] = None  # après enquête, sinon après le contrôle automatique
+    investigated_level: Optional[RiskLevel] = None  # seulement après une enquête
+    fraud_probability: Optional[float] = None  # GNN, pendant l'enquête
 
 
 class SenderProfile(CamelModel):
@@ -74,6 +77,7 @@ class DecisionEntry(CamelModel):
     at: datetime
     decision: Decision
     comment: str = ""
+    analyst: str = ""
 
 
 class AlertDetail(Payment):
@@ -85,6 +89,7 @@ class AlertDetail(Payment):
 class DecisionRequest(CamelModel):
     decision: Decision
     comment: str = Field(default="", max_length=1000)
+    analyst: str = Field(default="", max_length=80)  # nom déclaré, sans connexion
 
 
 class SimulatorOptions(CamelModel):
@@ -103,6 +108,82 @@ class Stats(CamelModel):
     blocked_amount: float
     false_alerts: int  # alertes validées par l'analyste
     confirmed_frauds: int  # alertes bloquées par l'analyste
+
+
+# ---------------------------------------------------------------- analyse et statistiques
+
+
+class RiskFactor(CamelModel):
+    source: str
+    points: int
+    reason: str
+
+
+class Features(CamelModel):
+    """Valeurs lues par le contrôle automatique."""
+
+    current_amount: float
+    average_amount: float
+    std_amount: float
+    history_tx_count: int
+    recent_tx_count: int
+    is_amount_spike: bool
+    is_velocity_burst: bool
+    is_new_target: bool
+    is_new_location: bool
+    is_new_type: bool
+
+
+class Analysis(CamelModel):
+    score: int
+    level: RiskLevel
+    factors: list[RiskFactor]
+    features: Features
+    fraud_probability: Optional[float] = None  # None : GNN éteint
+    hijack_reason: Optional[str] = None
+
+
+class Period(CamelModel):
+    start: int
+    end: int
+    fraud: int
+    legitimate: int
+
+
+class TypeStats(CamelModel):
+    tx_type: str
+    fraud: int
+    legitimate: int
+
+
+class Analytics(CamelModel):
+    total: int
+    fraud: int
+    legitimate: int
+    unknown: int
+    high_risk_open: int
+    held_amount: float
+    periods: list[Period]
+    types: list[TypeStats]
+
+
+class Performance(CamelModel):
+    """Contrôle automatique comparé aux réponses connues. Sans le GNN."""
+
+    state: Literal["computing", "ready", "failed"]
+    tested: int = 0
+    true_positive: int = 0
+    false_positive: int = 0
+    false_negative: int = 0
+    true_negative: int = 0
+
+
+class SystemStatus(CamelModel):
+    database: bool
+    gnn: bool
+    llm_provider: str
+    llm_model: str
+    llm: Optional[bool] = None  # None : service en ligne, non vérifié
 
 
 # ---------------------------------------------------------------- enquêtes (agents LangGraph)
@@ -128,12 +209,6 @@ class Investigation(CamelModel):
     selected_agents: list[str]  # choisis par le superviseur
     finished_agents: list[str]  # ceux qui ont déjà enregistré un résultat
     error: Optional[str] = None
-
-
-class RiskFactor(CamelModel):
-    source: str
-    points: int
-    reason: str
 
 
 class AgentFinding(CamelModel):

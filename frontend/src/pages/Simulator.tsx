@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { api, type Payment, type PaymentCreate, type SenderProfile } from "../api/platform";
-import { Card, ErrorBox, Loading } from "../components/ui";
+import { Card, ErrorBox, Loading, PageHead } from "../components/ui";
 import { formatAmount } from "../format";
 import { useAsync } from "../hooks/useAsync";
 
@@ -79,12 +79,7 @@ export default function Simulator() {
 
   return (
     <>
-      <div className="pagehead">
-        <div>
-          <h1>Simulateur</h1>
-          <p className="muted">Vous jouez le client de la banque : envoyez un paiement et voyez comment la plateforme réagit.</p>
-        </div>
-      </div>
+      <PageHead title="Simulateur" text="Vous jouez le client de la banque : envoyez un paiement et voyez comment la plateforme réagit." />
 
       <div className="cols2">
         <Card title="Nouveau paiement">

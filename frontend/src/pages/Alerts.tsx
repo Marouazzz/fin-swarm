@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { api, type Payment } from "../api/platform";
-import { ErrorBox, Loading, RiskBadge, StatusBadge } from "../components/ui";
+import { ErrorBox, Loading, PageHead, RiskBadge, StatusBadge } from "../components/ui";
 import { dateTime, formatAmount, INVESTIGATION_NAMES } from "../format";
 import { useAsync } from "../hooks/useAsync";
 import { usePolling } from "../hooks/usePolling";
@@ -17,11 +17,7 @@ export default function Alerts() {
 
   return (
     <>
-      <div className="pagehead">
-        <div>
-          <h1>Alertes</h1>
-          <p className="muted">Paiements suspects mis en attente, du plus risqué au moins risqué.</p>
-        </div>
+      <PageHead title="Alertes" text="Paiements suspects mis en attente, du plus risqué au moins risqué.">
         <dl className="kpis">
           <div>
             <dt>Paiements aujourd'hui</dt>
@@ -40,7 +36,7 @@ export default function Alerts() {
             <dd>{s ? s.waitingClient : "—"}</dd>
           </div>
         </dl>
-      </div>
+      </PageHead>
 
       <section className="card card--flush">
         {alerts.error ? (
