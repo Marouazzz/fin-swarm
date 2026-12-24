@@ -4,6 +4,8 @@ from utils.llm import get_llm
 from utils.schemas import CriticDecision
 from prompts.critic import CRITIC_PROMPT
 
+from tools.audit import log_audit_event
+from tools.graph_investigator import check_gnn_health
 from utils.state import InvestigationState
 from tools.critic import (
     get_agent_findings,
@@ -36,6 +38,14 @@ def get_critic_decision(context: dict) -> CriticDecision:
     # Return the validated Pydantic response.
     return structured_llm.invoke(messages)
 
+def requested_retries(decision: CriticDecision, missing_agents: list[str],
+                      contradictions: list[dict]) -> set[str]:
+    """Combine model requests with the specialists implicated by evidence checks."""
+    return set(decision.agents_to_retry).union(
+        missing_agents, (issue["agent"] for issue in contradictions)
+    )
+
+
 # Enforce deterministic validation rules on the Critic's decision.
 # Prevent the LLM from ignoring missing evidence or contradictions.
 def validate_critic_decision(
@@ -47,25 +57,19 @@ def validate_critic_decision(
 ) -> CriticDecision:
     """Validate the Critic decision before workflow routing."""
 
-    # Collect agents requiring additional investigation.
-    agents_to_retry = set(decision.agents_to_retry)
-
-    # Include specialists with missing evidence.
-    agents_to_retry.update(missing_agents)
-
-    # Include specialists responsible for contradictions.
-    for issue in contradictions:
-        agents_to_retry.add(issue["agent"])
+    agents_to_retry = requested_retries(decision, missing_agents, contradictions)
 
     # Only allow selected and available specialists.
     allowed_agents = set(selected_agents) & set(available_agents)
 
-    if not agents_to_retry.issubset(allowed_agents):
-        raise ValueError("Invalid or unavailable retry agent")
+    rejected = sorted(agents_to_retry - allowed_agents)
+    agents_to_retry.intersection_update(allowed_agents)
 
     # Combine deterministic and LLM-detected issues.
     # Normalize bare agent names before merging LLM and Python findings.
     missing_evidence = []
+    if rejected:
+        missing_evidence.append("Retry unavailable or not selected: " + ", ".join(rejected))
     for item in decision.missing_evidence:
         item = item.strip()
         if item and item not in missing_agents:
@@ -90,24 +94,49 @@ def validate_critic_decision(
         or agents_to_retry
         or decision.decision == "reinvestigate"
     ):
-        if not agents_to_retry:
-            raise ValueError("Reinvestigation requires a target agent")
+        detected_contradictions = list(dict.fromkeys(detected_contradictions))
+        reasons = missing_evidence + detected_contradictions
+        if reasons:
+            feedback = "Review required: " + " | ".join(reasons)
+        elif decision.decision == "reinvestigate":
+            feedback = decision.feedback
+        else:
+            feedback = "Review requested for " + ", ".join(sorted(agents_to_retry))
 
         return CriticDecision(
             decision="reinvestigate",
             agents_to_retry=sorted(agents_to_retry),
             missing_evidence=missing_evidence,
             contradictions=detected_contradictions,
-            feedback=(
-                "Additional investigation required. "
-                "Review the reported missing evidence and contradictions."
-                if decision.decision == "validated"
-                else decision.feedback
-            ),
+            feedback=feedback,
         )
 
     # Accept the investigation when all checks pass.
     return decision
+
+def verified_feedback(finding: dict, gnn_result: dict | None) -> str:
+    """Summarize only the latest Compliance evidence after all checks pass."""
+    metrics = {
+        "R001": "transaction amount",
+        "R002": "transaction count",
+        "R003": "cumulative amount",
+    }
+    details = []
+    for violation in finding["evidence_refs"][0]["violations"]:
+        rule = violation["rule_id"]
+        if rule == "R004":
+            details.append(f"R004 restricted account {violation['account_id']}")
+        else:
+            details.append(
+                f"{rule} {metrics[rule]} {violation['actual_value']} "
+                f"> {violation['threshold']}"
+            )
+    summary = "; ".join(details) or "no configured rule violations"
+    feedback = f"Compliance finding #{finding['finding_id']} confirms {summary}."
+    if gnn_result is not None:
+        feedback += f" GNN fraud probability: {gnn_result['fraud_probability']}."
+    return feedback + " No contradictions or missing evidence detected."
+
 
 # Coordinate deterministic checks and LLM-based verification.
 # Return the final Critic assessment to the shared state.
@@ -145,16 +174,22 @@ def critic(state: InvestigationState) -> dict:
     # 4. Detect missing specialist evidence.
     missing_agents = check_missing_evidence(
         selected_agents,
-        findings,
+        latest_findings,
         gnn_result
     )
 
     # 5. Detect logical contradictions.
     contradictions = check_contradictions(
         tx_id,
-        findings,
+        latest_findings,
         gnn_result
     )
+
+    # Never forward malformed predictions to the model or the audit payload.
+    if "graph_investigator" in missing_agents or any(
+        issue["agent"] == "graph_investigator" for issue in contradictions
+    ):
+        gnn_result = None
 
     # 6. Prepare the LLM verification context.
     context = {
@@ -171,6 +206,12 @@ def critic(state: InvestigationState) -> dict:
     # 7. Request the LLM assessment.
     decision = get_critic_decision(context)
 
+    # Recheck only when a graph retry is requested, including deterministic issues.
+    requested = requested_retries(decision, missing_agents, contradictions)
+    if ("graph_investigator" in requested and "graph_investigator" in selected_agents
+            and not check_gnn_health()):
+        available_agents = [a for a in available_agents if a != "graph_investigator"]
+
     # 8. Apply deterministic business guardrails.
     validated_decision = validate_critic_decision(
         decision=decision,
@@ -180,10 +221,36 @@ def critic(state: InvestigationState) -> dict:
         available_agents=available_agents,
     )
 
+    feedback = validated_decision.feedback
+    if validated_decision.decision == "validated" and "compliance" in latest_findings:
+        feedback = verified_feedback(latest_findings["compliance"], gnn_result)
+
     # 9. Return the verification results to LangGraph.
+    action = (
+        "investigation_validated"
+        if validated_decision.decision == "validated"
+        else "reinvestigation_requested"
+    )
+    log_audit_event(
+        state["investigation_id"], "critic", action,
+        {
+            "cycle_count": state.get("cycle_count", 0),
+            "finding_ids": [item["finding_id"] for item in findings],
+            "gnn_result": gnn_result,
+            "proposed_decision": decision.decision,
+            "proposed_feedback": decision.feedback,
+            "proposed_retries": decision.agents_to_retry,
+            "available_agents": available_agents,
+            "rejected_retries": sorted(requested - set(validated_decision.agents_to_retry)),
+            **validated_decision.model_dump(mode="json"),
+            "feedback": feedback,
+        },
+    )
     return {
+        "gnn_result": gnn_result,
+        "available_agents": available_agents,
         "critic_decision": validated_decision.decision,
-        "critic_feedback": validated_decision.feedback,
+        "critic_feedback": feedback,
         "agents_to_retry": validated_decision.agents_to_retry,
         "missing_evidence": validated_decision.missing_evidence,
         "contradictions": validated_decision.contradictions,

@@ -1,6 +1,7 @@
 from psycopg import Error
 from psycopg.rows import dict_row
 
+from config.workflow import MAX_CYCLES
 from utils.db_pool import get_connection_pool
 from utils.exceptions import DatabaseError, TransactionNotFoundError
 
@@ -123,7 +124,7 @@ def update_investigation_status(
 # 4. Track reinvestigations requested by the Critic Agent.
 # Enforce a maximum number of retries to prevent infinite loops.
 def increment_cycle_count(
-    investigation_id: str, max_cycles: int = 2
+    investigation_id: str, max_cycles: int = MAX_CYCLES
 ) -> int:
     """Increment the investigation retry counter."""
 

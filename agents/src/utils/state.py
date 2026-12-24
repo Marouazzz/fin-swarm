@@ -2,14 +2,18 @@ from typing_extensions import TypedDict, NotRequired
 from typing import Optional, Dict, Any
 
 
-class InvestigationState(TypedDict):
-    investigation_id: str
+class InvestigationInput(TypedDict):
     target_tx_id: int
-    gnn_result: Optional[Dict[str, Any]]
+
+
+class InvestigationState(InvestigationInput):
+    investigation_id: NotRequired[str]
+    gnn_result: NotRequired[Optional[Dict[str, Any]]]
 
     # Supervisor
     target_account_id: NotRequired[str]
     selected_agents: NotRequired[list[str]]
+    agents_to_run: NotRequired[list[str]]
     cycle_count: NotRequired[int]
     priority: NotRequired[str]
     reason: NotRequired[str]
@@ -17,7 +21,8 @@ class InvestigationState(TypedDict):
     # Compliance
     compliance_result: NotRequired[Dict[str, Any]]
     compliance_finding_id: NotRequired[int]
-        # Critic
+
+    # Critic
     critic_decision: NotRequired[str]
     critic_feedback: NotRequired[str]
     agents_to_retry: NotRequired[list[str]]
@@ -26,3 +31,6 @@ class InvestigationState(TypedDict):
 
     # Available specialists
     available_agents: NotRequired[list[str]]
+
+    # Workflow finalization
+    status: NotRequired[str]

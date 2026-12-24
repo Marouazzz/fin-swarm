@@ -1,8 +1,58 @@
 from psycopg import Error
 from psycopg.rows import dict_row
 
+from config.compliance_rules import (
+    MAX_TRANSACTION_AMOUNT, MAX_TRANSACTION_COUNT, MAX_CUMULATIVE_AMOUNT,
+    RESTRICTED_ACCOUNTS,
+)
+from tools.compliance import get_account_activity
+from tools.supervisor import get_transaction
 from utils.db_pool import get_connection_pool
 from utils.exceptions import DatabaseError
+
+
+def compliance_issues(violations: list, transaction: dict, activity: dict) -> list[str]:
+    """Check reported values and omissions against source facts, ignoring prose."""
+    limits = {
+        "R001": (transaction["amount"], MAX_TRANSACTION_AMOUNT),
+        "R002": (activity["transaction_count"], MAX_TRANSACTION_COUNT),
+        "R003": (activity["cumulative_amount"], MAX_CUMULATIVE_AMOUNT),
+    }
+    restricted = [
+        account for account in (transaction["source_id"], transaction["target_id"])
+        if account in RESTRICTED_ACCOUNTS
+    ]
+    issues = []
+    seen = set()
+    for item in violations:
+        if not isinstance(item, dict) or not isinstance(item.get("rule_id"), str):
+            issues.append("Malformed compliance violation")
+            continue
+        rule = item["rule_id"]
+        if rule == "R004":
+            account = item.get("account_id")
+            if account in restricted:
+                restricted.remove(account)
+            else:
+                issues.append("R004: unexpected or duplicate restricted account")
+        elif rule not in limits:
+            issues.append("Unknown compliance rule")
+        elif rule in seen:
+            issues.append(f"{rule}: duplicate violation")
+        else:
+            seen.add(rule)
+            actual, threshold = limits[rule]
+            if actual <= threshold:
+                issues.append(f"{rule}: unexpected violation ({actual} <= {threshold})")
+            elif item.get("threshold") != threshold or item.get("actual_value") != actual:
+                issues.append(f"{rule}: expected actual_value={actual}, threshold={threshold}")
+
+    for rule, (actual, threshold) in limits.items():
+        if actual > threshold and rule not in seen:
+            issues.append(f"{rule}: missing violation ({actual} > {threshold})")
+    if restricted:
+        issues.append("R004: missing restricted account violation")
+    return issues
 
 
 # 1. Retrieve specialist findings from the shared Blackboard.
@@ -40,16 +90,10 @@ def get_agent_findings(investigation_id: str) -> list[dict]:
 # Support both PostgreSQL findings and the GNN result in LangGraph State.
 def check_missing_evidence(
     selected_agents: list[str],
-    findings: list[dict],
+    latest_findings: dict[str, dict],
     gnn_result: dict | None = None
 ) -> list[str]:
     """Identify specialists that have not provided evidence."""
-
-    # Collect the latest finding from each specialist.
-    latest_findings = {}
-
-    for finding in findings:
-        latest_findings[finding["agent_name"]] = finding
 
     missing_agents = []
 
@@ -57,7 +101,7 @@ def check_missing_evidence(
 
         # The Graph Investigator currently returns its prediction
         # directly through the LangGraph State.
-        if agent == "graph_investigator" and gnn_result:
+        if agent == "graph_investigator" and isinstance(gnn_result, dict):
             if (
                 gnn_result.get("fraud_probability") is not None
                 and gnn_result.get("predicted_label") is not None
@@ -76,23 +120,27 @@ def check_missing_evidence(
 # Different risk assessments are not necessarily contradictions.
 def check_contradictions(
     tx_id: int,
-    findings: list[dict],
+    latest_findings: dict[str, dict],
     gnn_result: dict | None = None
 ) -> list[dict]:
     """Detect inconsistent or invalid investigation evidence."""
 
     contradictions = []
 
-    # Keep the latest finding from each specialist.
-    latest_findings = {}
-
-    for finding in findings:
-        latest_findings[finding["agent_name"]] = finding
-
     # Check evidence consistency.
     for agent, finding in latest_findings.items():
 
-        for evidence in finding.get("evidence_refs") or []:
+        refs = finding.get("evidence_refs")
+        if not isinstance(refs, list):
+            contradictions.append({"agent": agent, "reason": "Invalid evidence list"})
+            continue
+        if agent == "compliance" and refs:
+            if len(refs) != 1:
+                contradictions.append({"agent": agent, "reason": "Expected one compliance record"})
+                continue
+            transaction = get_transaction(tx_id)
+            activity = get_account_activity(transaction["source_id"], transaction["time_step"])
+        for evidence in refs:
 
             if not isinstance(evidence, dict):
                 contradictions.append({
@@ -114,7 +162,8 @@ def check_contradictions(
                 violations = evidence.get("violations")
 
                 if (
-                    not isinstance(is_compliant, bool)
+                    type(evidence.get("tx_id")) is not int
+                    or not isinstance(is_compliant, bool)
                     or not isinstance(violations, list)
                 ):
                     contradictions.append({
@@ -128,8 +177,19 @@ def check_contradictions(
                         "reason": "Compliance status contradicts violations"
                     })
 
+                if isinstance(violations, list) and evidence.get("tx_id") == tx_id:
+                    contradictions.extend(
+                        {"agent": agent, "reason": reason}
+                        for reason in compliance_issues(violations, transaction, activity)
+                    )
+
     # Validate the GNN prediction.
-    if gnn_result is not None:
+    if gnn_result is not None and not isinstance(gnn_result, dict):
+        contradictions.append({
+            "agent": "graph_investigator",
+            "reason": "Expected a JSON object for the GNN prediction"
+        })
+    elif gnn_result is not None:
         probability = gnn_result.get("fraud_probability")
         label = gnn_result.get("predicted_label")
 

@@ -55,23 +55,18 @@ def check_gnn_health() -> bool:
     Check if the GNN inference service is reachable and its model is loaded.
     """
     if not GNN_SERVICE_URL:
-        raise GNNServiceError("Cannot establish a connection to gnn_service : No 'GNN_SERVICE_URL'")
-
-    try :
-        response  = httpx.get(f"{GNN_SERVICE_URL}/health",timeout=5)
-        if response.status_code == 200:
-            print("Connection is healthy")
-            payload  = response.json()
-            print(f"Model used :{payload['model_path']}")
-            return True
-        else :
-            raise GNNServiceError(f"GNN service returned {response.status_code}")
-
-    except GNNServiceError :
-        raise
-    except Exception as e :
-        raise GNNServiceError(f"Cannot connect because {e}")
-
+        return False
+    try:
+        response = httpx.get(f"{GNN_SERVICE_URL.rstrip('/')}/health", timeout=5)
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+        return False
+    return (
+        isinstance(payload, dict)
+        and payload.get("status") == "ok"
+        and payload.get("model_loaded") is True
+    )
 
 
 def call_gnn_service(target:dict,neighbors:list[dict]) -> dict: 
@@ -83,7 +78,7 @@ def call_gnn_service(target:dict,neighbors:list[dict]) -> dict:
         }
 
         response = httpx.post(
-            f"{GNN_SERVICE_URL}/predictions",
+            f"{GNN_SERVICE_URL.rstrip('/')}/predictions",
             json=payload,
             timeout=10
         )

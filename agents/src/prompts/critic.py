@@ -17,6 +17,9 @@ VERIFICATION TASKS
 3. Identify missing information and logical contradictions.
 4. Evaluate whether the investigation is sufficiently complete.
 5. Request targeted reinvestigation when necessary.
+6. In feedback, cite the relevant finding_id and rule IDs when present.
+   Explain which evidence supports the conclusion or exactly what needs correction.
+   Do not repeat the full findings or infer fraud from a rule violation.
 
 DECISION RULES
 
